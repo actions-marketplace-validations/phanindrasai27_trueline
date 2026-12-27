@@ -11,6 +11,7 @@ fails.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -78,3 +79,59 @@ class PullRequestBaselineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FirstPullRequestWithoutABaselineTest(unittest.TestCase):
+    """Adopting this in a repository that has never committed a baseline.
+
+    The first pull request anyone opens in a repository has no baseline on the base branch,
+    because nobody has run `init` yet. Refusing to gate there is a dead end: the adoption
+    stops on the one change it was meant to check. So the gate builds the baseline from the
+    base branch's own corpus, grades the branch against it, and says where it came from.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        subprocess.run([sys.executable, str(DEMO / "make_demo.py")], check=True,
+                       stdout=subprocess.DEVNULL, cwd=ROOT)
+        cls.tmp = Path(tempfile.mkdtemp(prefix="trueline-first-pr-"))
+        repo = cls.tmp / "repo"
+        repo.mkdir()
+        git(repo, "init", "-q", "-b", "main")
+        shutil.copytree(DEMO / "corpus-v1", repo / "notes")
+        (repo / ".trueline").mkdir()
+        # the whole configuration is one file next to the baseline; no workflow edit
+        (repo / ".trueline" / "config.json").write_text('{"folder": "notes"}', encoding="utf-8")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "main: corpus and config, no baseline yet")
+        shutil.rmtree(repo / "notes")
+        shutil.copytree(DEMO / "corpus-v2", repo / "notes")
+        git(repo, "checkout", "-q", "-b", "the-first-pull-request")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "pr: the import that moved the corpus")
+        cls.repo = repo
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_it_grades_the_branch_against_a_baseline_built_from_the_base_branch(self) -> None:
+        result = subprocess.run([*TRUELINE, "gate", "--baseline-ref", "main"],
+                                cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("no baseline on main: built one from its corpus for this run", result.stdout)
+        self.assertIn("from main", result.stdout)
+
+    def test_the_folder_comes_from_the_config_on_the_base_branch(self) -> None:
+        # no --folder on the command line: main's config.json names the corpus
+        result = subprocess.run([*TRUELINE, "gate", "--baseline-ref", "main", "--json"],
+                                cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["bootstrapped_from"], "main")
+
+    def test_no_bootstrap_fails_closed_with_the_command_that_fixes_it(self) -> None:
+        result = subprocess.run([*TRUELINE, "gate", "--baseline-ref", "main", "--no-bootstrap"],
+                                cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("has no .trueline/baseline.json", result.stderr)
+        self.assertIn("trueline init --folder PATH", result.stderr)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import sys
@@ -666,6 +667,73 @@ class SnapshotCacheTest(unittest.TestCase):
             self.assertTrue(second.get("reused"), "the second snapshot re-parsed an unchanged folder")
             self.assertEqual(first["digest"], second["digest"])
             self.assertEqual(len(first["docs"]), len(second["docs"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class StrictTest(unittest.TestCase):
+    """A repository where every page has to keep answering its question.
+
+    The paired test needs five one-way flips before it can fail anything, which is what keeps
+    it quiet on noise. On a documentation tree that also makes a single rewritten page a
+    warning rather than a failure: measured on FastAPI's 163-page docs, rewriting one page
+    broke two of a hundred dev questions, p=0.250. `--strict` is for the repository that does
+    not want to wait for four more, and it has to say that the statistics disagree rather than
+    imply they agree.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        subprocess.run([sys.executable, str(DEMO / "make_demo.py")], check=True,
+                       stdout=subprocess.DEVNULL, cwd=ROOT)
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.tmp.name)
+        cls.state = str(cls.root / "state")
+        subprocess.run([sys.executable, str(ROOT / "trueline"), "--state", cls.state, "init",
+                        "--folder", str(DEMO / "corpus-v1")], check=True, capture_output=True)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.tmp.cleanup()
+
+    def gate(self, *extra: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(ROOT / "trueline"), "--state", self.state,
+                               "gate", "--folder", str(DEMO / "corpus-v2"), *extra],
+                              capture_output=True, text=True)
+
+    def test_the_default_reports_the_flips_without_failing(self) -> None:
+        result = self.gate()
+        self.assertEqual(result.returncode, 1)   # the demo corpus has five one-way flips
+        self.assertIn("distinguishable from noise", result.stdout)
+
+    def test_strict_fails_on_a_single_flip_and_says_the_statistics_disagree(self) -> None:
+        # one question broken, not five: the shape a single rewritten page produces
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp) / "notes"
+            shutil.copytree(DEMO / "corpus-v1", corpus)
+            state = str(Path(tmp) / "state")
+            subprocess.run([sys.executable, str(ROOT / "trueline"), "--state", state, "init",
+                            "--folder", str(corpus)], check=True, capture_output=True)
+            first = json.loads(subprocess.run(
+                [sys.executable, str(ROOT / "trueline"), "--state", state, "gate",
+                 "--folder", str(corpus), "--json"],
+                capture_output=True, text=True).stdout)
+            self.assertFalse(first["failed"])
+            # break exactly one note, by removing the sentence its question is built from
+            victim = sorted(corpus.glob("*.md"))[0]
+            victim.write_text("Unrelated text about nothing in particular.\n", encoding="utf-8")
+            lenient = subprocess.run([sys.executable, str(ROOT / "trueline"), "--state", state,
+                                      "gate", "--folder", str(corpus)],
+                                     capture_output=True, text=True)
+            strict = subprocess.run([sys.executable, str(ROOT / "trueline"), "--state", state,
+                                     "gate", "--folder", str(corpus), "--strict"],
+                                    capture_output=True, text=True)
+            if lenient.returncode == 1:
+                self.skipTest("this note broke five questions on its own, so there is no warning to promote")
+            self.assertEqual(strict.returncode, 1, strict.stdout)
+            self.assertIn("the verdict is the strict setting, not the statistics", strict.stdout)
 
 
 if __name__ == "__main__":

@@ -5,13 +5,19 @@
 #   INPUT_FOLDER, INPUT_STATE, INPUT_TOLERANCE, INPUT_FULL, INPUT_FAIL_ON_REGRESSION
 #   INPUT_EXCLUDE (one pattern per line)
 #   INPUT_INSTALL  ("true" installs this action's package first)
+#   INPUT_BOOTSTRAP ("true" builds a baseline from the base ref when it has none)
+#
+# An empty input is not passed on the command line at all, so the CLI falls back to
+# .trueline/config.json and then to its own default. That is what lets a workflow be
+# three lines: the settings live next to the corpus they describe.
 # Writes verdict and exit-code to $GITHUB_OUTPUT when it is set, and to stdout always.
 set -uo pipefail
 
-folder="${INPUT_FOLDER:-.}"
+folder="${INPUT_FOLDER:-}"
 state="${INPUT_STATE:-.trueline}"
-tolerance="${INPUT_TOLERANCE:-0.05}"
+tolerance="${INPUT_TOLERANCE:-}"
 full="${INPUT_FULL:-false}"
+bootstrap="${INPUT_BOOTSTRAP:-true}"
 fail_on_regression="${INPUT_FAIL_ON_REGRESSION:-true}"
 install="${INPUT_INSTALL:-true}"
 baseline_ref="${INPUT_BASELINE_REF:-}"
@@ -33,7 +39,12 @@ if [ "$install" = "true" ]; then
   python -m pip install --quiet --disable-pip-version-check "${TRUELINE_PACKAGE:-.}"
 fi
 
-args=(--state "$state" gate --folder "$folder" --tolerance "$tolerance")
+args=(--state "$state" gate)
+[ -n "$folder" ] && args+=(--folder "$folder")
+[ -n "$tolerance" ] && args+=(--tolerance "$tolerance")
+if [ "$bootstrap" = "false" ]; then
+  args+=(--no-bootstrap)
+fi
 # Keep globs, spaces and backslashes literal. The equals sign also lets a
 # pattern start with a dash without being parsed as another CLI option.
 while IFS= read -r pattern; do
@@ -71,10 +82,16 @@ if [ -n "$baseline_ref" ]; then
     exit 3
   fi
   if ! git cat-file -e "${baseline_ref}:${state}/baseline.json" 2>/dev/null; then
-    echo "::error::${baseline_ref} has no ${state}/baseline.json, so there is nothing to compare against. Commit the baseline on the branch you are merging into."
-    echo "verdict=error exit-code=3"
-    [ -n "${GITHUB_OUTPUT:-}" ] && echo "verdict=error" >> "$GITHUB_OUTPUT" && echo "exit-code=3" >> "$GITHUB_OUTPUT"
-    exit 3
+    if [ "$bootstrap" = "false" ]; then
+      echo "::error::${baseline_ref} has no ${state}/baseline.json, so there is nothing to compare against, and bootstrap is false. Commit the baseline on the branch you are merging into (\`trueline init\`, then commit ${state}/), or drop bootstrap: false."
+      echo "verdict=error exit-code=3"
+      [ -n "${GITHUB_OUTPUT:-}" ] && echo "verdict=error" >> "$GITHUB_OUTPUT" && echo "exit-code=3" >> "$GITHUB_OUTPUT"
+      exit 3
+    fi
+    # Not an error on the first pull request in a repository: the gate builds the baseline
+    # from the base ref's own corpus and grades the branch against it. Saying so here means
+    # the job log explains where the baseline came from before the gate prints its verdict.
+    echo "note: ${baseline_ref} has no ${state}/baseline.json, so this run builds one from ${baseline_ref}'s corpus. Commit ${state}/ on that branch and later runs read it instead."
   fi
   args+=(--baseline-ref "$baseline_ref")
 fi
