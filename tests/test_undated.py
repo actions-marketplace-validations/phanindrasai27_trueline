@@ -27,12 +27,12 @@ def init(folder: Path, state: Path) -> subprocess.CompletedProcess:
 
 def documents(state: Path) -> list[dict]:
     return [json.loads(line) for line in
-            (state / "corpus" / "documents.jsonl").read_text().splitlines() if line.strip()]
+            (state / "corpus" / "documents.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def questions(state: Path) -> list[dict]:
     return [json.loads(line) for line in
-            (state / "questions.jsonl").read_text().splitlines() if line.strip()]
+            (state / "questions.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 class UndatedDocumentTest(unittest.TestCase):
@@ -57,8 +57,8 @@ class UndatedDocumentTest(unittest.TestCase):
         os.utime(target, (st.st_atime, st.st_mtime + 86400 * 30))
         second = root / "second"
         self.assertEqual(init(notes, second).returncode, 0)
-        self.assertEqual(json.loads((first / "baseline.json").read_text())["digest"],
-                         json.loads((second / "baseline.json").read_text())["digest"],
+        self.assertEqual(json.loads((first / "baseline.json").read_text(encoding="utf-8"))["digest"],
+                         json.loads((second / "baseline.json").read_text(encoding="utf-8"))["digest"],
                          "identical content must digest the same whatever the checkout time")
         undated = next(d for d in documents(second) if d["path"] == "undated.md")
         self.assertIsNone(undated["date"],

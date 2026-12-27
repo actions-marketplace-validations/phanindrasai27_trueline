@@ -31,10 +31,10 @@ class HardCorpusTest(unittest.TestCase):
         run("-m", "tools.make_hard", "--out", str(cls.tmp))
         cls.notes = cls.tmp / "notes"
         cls.questions = [json.loads(line) for line in
-                         (cls.tmp / "questions.jsonl").read_text().splitlines() if line.strip()]
+                         (cls.tmp / "questions.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
 
     def test_each_answer_sits_in_exactly_one_note(self) -> None:
-        texts = [p.read_text().lower() for p in self.notes.glob("*.md")]
+        texts = [p.read_text(encoding="utf-8").lower() for p in self.notes.glob("*.md")]
         for q in self.questions:
             carriers = sum(1 for t in texts if q["answer"].lower() in t)
             self.assertEqual(carriers, 1,

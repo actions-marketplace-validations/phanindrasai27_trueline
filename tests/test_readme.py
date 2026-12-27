@@ -17,14 +17,14 @@ README = ROOT / "README.md"
 
 class ReadmeStructureTest(unittest.TestCase):
     def test_no_section_appears_twice(self) -> None:
-        headings = [line.strip() for line in README.read_text().splitlines()
+        headings = [line.strip() for line in README.read_text(encoding="utf-8").splitlines()
                     if re.match(r"^##\s+\S", line)]
         counts = Counter(h.lower() for h in headings)
         repeated = {h: n for h, n in counts.items() if n > 1}
         self.assertFalse(repeated, f"the README repeats {sorted(repeated)}")
 
     def test_the_sections_are_in_reading_order(self) -> None:
-        headings = [line.strip() for line in README.read_text().splitlines()
+        headings = [line.strip() for line in README.read_text(encoding="utf-8").splitlines()
                     if re.match(r"^##\s+\S", line)]
         self.assertGreater(len(headings), 10)
         # the problem comes first: a stranger has to know why this exists before commands

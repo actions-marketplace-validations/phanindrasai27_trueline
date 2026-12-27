@@ -46,5 +46,5 @@ class ActionExcludeTest(unittest.TestCase):
                     self.assertEqual(run.returncode, code, run.stdout + run.stderr)
                     if code == 2:
                         self.assertIn("baseline --exclude patterns", run.stderr)
-                    self.assertIn(f"verdict={verdict}", output.read_text().splitlines())
-                    self.assertIn(f"exit-code={code}", output.read_text().splitlines())
+                    self.assertIn(f"verdict={verdict}", output.read_text(encoding="utf-8").splitlines())
+                    self.assertIn(f"exit-code={code}", output.read_text(encoding="utf-8").splitlines())

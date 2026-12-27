@@ -51,7 +51,7 @@ def printed(pattern: str, output: str, command: str) -> str:
 
 def anchor(pattern: str) -> tuple[re.Match[str], int, str]:
     """Find the README sentence that states a figure, with its line number."""
-    for number, line in enumerate(README.read_text().splitlines(), start=1):
+    for number, line in enumerate(README.read_text(encoding="utf-8").splitlines(), start=1):
         m = re.search(pattern, line)
         if m:
             return m, number, line.strip()
@@ -160,7 +160,7 @@ class ReadmeNumbersTest(unittest.TestCase):
             )
 
     def test_the_install_line_is_the_package_by_name(self) -> None:
-        text = README.read_text()
+        text = README.read_text(encoding="utf-8")
         installs = [line.strip() for line in text.splitlines()
                     if line.strip().startswith("pip install trueline-gate")]
         self.assertTrue(installs, "README.md no longer shows `pip install trueline-gate`")
