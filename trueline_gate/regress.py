@@ -17,6 +17,7 @@ import re
 import shutil
 import statistics
 import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -162,10 +163,18 @@ def arms_available() -> list[tuple[str, str]]:
 
 # ------------------------------------------------------------------ questions
 
+def _no_baseline(state: Path) -> str:
+    return (f"no baseline in {state}: nothing has been recorded to compare against. Run "
+            f"`trueline init --folder PATH` once (it writes {state}/baseline.json and "
+            f"{state}/questions.jsonl), commit both, and every later run compares against them. "
+            f"On a pull request, `--baseline-ref origin/<base>` reads the baseline from the base "
+            f"branch instead, and builds one from that branch's corpus when it has none.")
+
+
 def load_questions(state: Path = STATE) -> list[dict]:
     path = state / "questions.jsonl"
     if not path.exists():
-        raise SystemExit("no baseline here: run `trueline init --folder PATH` first")
+        raise SystemExit(_no_baseline(state))
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
@@ -176,13 +185,25 @@ def _repo_root() -> Path:
     return Path(r.stdout.strip())
 
 
-def load_from_ref(ref: str, state: Path = STATE) -> tuple[list[dict], dict]:
+def _show(root: Path, ref: str, path: str) -> str | None:
+    """One file from a git ref, or None when the ref does not have it."""
+    r = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=root, capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def load_from_ref(ref: str, state: Path = STATE, bootstrap: bool = False,
+                  folder: str | None = None, exclude=()) -> tuple[list[dict], dict, str]:
     """Read the baseline and the question set as they are on another ref.
 
     This is the whole point of a pull-request gate. The branch under review contains
     the corpus change, and if it also contains a regenerated baseline, comparing the
     branch against itself passes every time. The baseline has to come from the branch
     the change is going into.
+
+    `bootstrap` is the first-adoption path: a repository that has never committed a
+    baseline has none on its base branch either, and refusing to gate is a dead end for
+    the first pull request anyone opens. With it, the baseline is built from the base
+    branch's own corpus for this run, and the note says so.
     """
     root = _repo_root()
     try:
@@ -190,22 +211,82 @@ def load_from_ref(ref: str, state: Path = STATE) -> tuple[list[dict], dict]:
     except ValueError:
         raise SystemExit(f"--state must live inside the repository to read it from {ref}")
 
-    def show(name: str) -> str:
-        r = subprocess.run(["git", "show", f"{ref}:{(rel / name).as_posix()}"], capture_output=True, text=True)
-        if r.returncode != 0:
-            detail = (r.stderr.strip().splitlines() or ["not found"])[-1]
-            raise SystemExit(f"cannot read {rel / name} at {ref}: {detail}")
-        return r.stdout
+    baseline_text = _show(root, ref, (rel / "baseline.json").as_posix())
+    questions_text = _show(root, ref, (rel / "questions.jsonl").as_posix())
+    if baseline_text is None or questions_text is None:
+        missing = "baseline.json" if baseline_text is None else "questions.jsonl"
+        if not bootstrap:
+            raise SystemExit(
+                f"{ref} has no {rel.as_posix()}/{missing}, so there is nothing to compare "
+                f"against, and grading the branch against its own baseline would pass a corpus "
+                f"that moved. Commit the baseline on the branch you merge into (`trueline init "
+                f"--folder PATH`, then commit {rel.as_posix()}/), or drop --no-bootstrap to build "
+                f"one from {ref}'s corpus for this run.")
+        return _bootstrap_from_ref(ref, root, rel, folder, exclude)
+    baseline = json.loads(baseline_text)
+    questions = [json.loads(line) for line in questions_text.splitlines() if line.strip()]
+    return questions, baseline, ""
 
-    baseline = json.loads(show("baseline.json"))
-    questions = [json.loads(line) for line in show("questions.jsonl").splitlines() if line.strip()]
-    return questions, baseline
+
+def _bootstrap_from_ref(ref: str, root: Path, rel: Path, folder: str | None,
+                        exclude=()) -> tuple[list[dict], dict, str]:
+    """Build the baseline from the corpus as it is on `ref`.
+
+    Same corpus, same question generator, same retriever, no model, no network: the only
+    difference from a committed baseline is that it is rebuilt on every run instead of
+    being read. The cost is one `init` (measured: 14 s for a 163-document documentation
+    tree), which is why committing the baseline is still the better arrangement once a
+    repository has adopted this. The settings come from the config file on `ref` when
+    there is one, so the base branch's own definition of the corpus is what gets graded.
+    """
+    cfg: dict = {}
+    raw = _show(root, ref, (rel / "config.json").as_posix())
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            cfg = parsed if isinstance(parsed, dict) else {}
+        except json.JSONDecodeError:
+            cfg = {}
+    base_folder = cfg.get("folder") or folder
+    if not base_folder:
+        raise SystemExit(
+            f"{ref} has no {rel.as_posix()}/baseline.json and no folder to build one from: pass "
+            f"--folder PATH, or commit {rel.as_posix()}/config.json with "
+            f"{{\"folder\": \"notes\"}} on {ref}.")
+    base_exclude = cfg.get("exclude", list(exclude))
+
+    tmp = Path(tempfile.mkdtemp(prefix="trueline-bootstrap-"))
+    archive = subprocess.run(["git", "archive", "--format=tar", ref, "--", str(base_folder)],
+                             cwd=root, capture_output=True)
+    if archive.returncode != 0:
+        detail = (archive.stderr.decode("utf-8", "replace").strip().splitlines() or ["not found"])[-1]
+        raise SystemExit(f"cannot read {base_folder} at {ref} ({detail}). That folder is what the "
+                         f"baseline would be built from, so nothing was graded: check --folder and "
+                         f"{rel.as_posix()}/config.json against the tree on {ref}.")
+    extract = subprocess.run(["tar", "-x", "-C", str(tmp)], input=archive.stdout, capture_output=True)
+    if extract.returncode != 0:
+        raise SystemExit(f"cannot unpack {base_folder} from {ref}: "
+                         f"{extract.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    base_corpus = tmp / str(base_folder)
+    if not base_corpus.exists():
+        raise SystemExit(f"{ref} has no {base_folder}, so there is no corpus to build a baseline from")
+
+    res = init(folder=str(base_corpus), state=tmp / "state", exclude=base_exclude,
+               limit=int(cfg.get("questions") or 0))
+    baseline = res["baseline"]
+    # the report and the JSON should name the folder the reader knows, not a temp directory
+    baseline["folder"] = str(base_folder)
+    baseline["bootstrapped_from"] = ref
+    note = (f"no baseline on {ref}: built one from its corpus for this run "
+            f"({baseline['docs']} documents, {baseline['questions']} questions). Commit "
+            f"{rel.as_posix()}/ on {ref} and the gate reads it instead of rebuilding it every run.")
+    return res["questions"], baseline, note
 
 
 def load_baseline(state: Path = STATE) -> dict:
     path = state / "baseline.json"
     if not path.exists():
-        raise SystemExit("no baseline here: run `trueline init --folder PATH` first")
+        raise SystemExit(_no_baseline(state))
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -305,7 +386,28 @@ def init(folder: str, limit: int = 0, state: Path = STATE, force: bool = False,
         "per_question_full": {arm: scored[arm]["per"] for arm in ("B", "D") if arm in scored},
     }
     (state / "baseline.json").write_text(json.dumps(baseline, indent=2), encoding="utf-8")
+    _write_state_gitignore(state)
     return {"snap": snap, "questions": questions, "baseline": baseline, "scored": scored}
+
+
+STATE_GITIGNORE = """# Written by `trueline init`. The baseline and the questions are the record and belong in
+# git; these two are a cache that every `gate` run rebuilds from the folder, so committing
+# them would duplicate the whole corpus in the repository for nothing.
+corpus/
+embeddings.json
+"""
+
+
+def _write_state_gitignore(state: Path) -> None:
+    """Keep a cache out of the commit, without touching a .gitignore someone already wrote."""
+    path = state / ".gitignore"
+    if path.exists():
+        return
+    try:
+        path.write_text(STATE_GITIGNORE, encoding="utf-8")
+    except OSError:
+        # a read-only state directory is not a reason to fail an init that worked
+        pass
 
 
 # ------------------------------------------------------------------------ run
@@ -405,7 +507,8 @@ def _prescription(dev_qs: list[dict], fast: dict, corpus: Corpus, snap: dict) ->
 def gate(folder: str, state: Path = STATE, k: int = K, tolerance: float = TOLERANCE,
          full: bool | None = None, baseline_ref: str | None = None, sample: int = 0,
          alpha: float = ALPHA, latency_factor: float = 0.0, retriever=None,
-         retriever_name: str = "bm25", exclude=()) -> dict:
+         retriever_name: str = "bm25", exclude=(), bootstrap: bool = False,
+         strict: bool = False) -> dict:
     """Gate a folder against a stored baseline.
 
     `full=None` means auto: gate every arm the machine can actually run, which is the
@@ -415,20 +518,29 @@ def gate(folder: str, state: Path = STATE, k: int = K, tolerance: float = TOLERA
     auto = full is None
     if auto:
         full = dense.available()
+    bootstrap_note = ""
     if baseline_ref:
-        questions, baseline = load_from_ref(baseline_ref, state)
+        questions, baseline, bootstrap_note = load_from_ref(
+            baseline_ref, state, bootstrap=bootstrap, folder=folder, exclude=exclude)
     else:
         questions, baseline = load_questions(state), load_baseline(state)
 
     if sorted(set(exclude)) != baseline.get("exclude", []):
-        raise SystemExit(f"baseline --exclude patterns {baseline.get('exclude', [])!r} differ "
-                         f"from {sorted(set(exclude))!r}. Use the same patterns or rebuild the baseline.")
+        patterns = " ".join(f"--exclude={p!r}" for p in sorted(set(exclude)))
+        raise SystemExit(
+            f"baseline --exclude patterns {baseline.get('exclude', [])!r} differ from "
+            f"{sorted(set(exclude))!r}. Two different sets of patterns index two different "
+            f"corpora, so the numbers are not comparable. Either pass the baseline's patterns, or "
+            f"rebuild the baseline with the ones you want to hold: `trueline init --folder "
+            f"{folder} --force {patterns}`. Commit .trueline/config.json with an \"exclude\" list "
+            f"and both the workflow and the baseline read the same patterns.")
 
     # 8. a run at a different k than the baseline is not a comparison
     baseline_k = baseline.get("k")
     if baseline_k and int(baseline_k) != int(k):
         raise SystemExit(f"this baseline was scored at k={baseline_k}, so a run at k={k} is not a "
-                         f"comparison. Drop --k, or re-init the baseline: `trueline init` always builds k=5.")
+                         f"comparison. Drop --k (the default is the baseline's {baseline_k}), or "
+                         f"re-init: `trueline init --folder {folder} --force` records k=5.")
 
     snap = snapshot(folder, state, exclude=exclude)
     corpus = Corpus(snap["dir"])
@@ -594,6 +706,7 @@ def gate(folder: str, state: Path = STATE, k: int = K, tolerance: float = TOLERA
     # never reaches significance question by question.
     unexplained_ids = {q["id"] for q, _ in regressed}
     paired: dict[str, dict] = {}
+    strict_triggered = False
     for arm, _ in arms:
         stored = (baseline["per_question_full"].get(arm, {}) if arm != "C"
                   else baseline["per_question"])
@@ -611,16 +724,32 @@ def gate(folder: str, state: Path = STATE, k: int = K, tolerance: float = TOLERA
         if broke and p < alpha:
             failures.append(f"arm {arm}: {broke} questions went from pass to fail against "
                             f"{recovered} the other way, exact binomial p={p:.3f}")
+        elif broke and strict:
+            strict_triggered = True
+            # Opted into elsewhere: a repository where every page has to keep answering its
+            # question cannot wait for five flips before it hears about one. The statistics
+            # still say this could be noise, and the message says so rather than pretending
+            # the evidence is stronger than it is.
+            failures.append(
+                f"arm {arm}: {broke} question(s) went from pass to fail against {recovered} the "
+                f"other way, p={p:.3f} at alpha={alpha}. That is inside what noise can do, and "
+                f"this repository fails on any question that regresses (strict). Restore the "
+                f"answer, or re-baseline with `trueline init --force` if the new behaviour is "
+                f"the one you want to hold.")
         elif broke and not failures:
             warnings.append(f"arm {arm}: {broke} questions went from pass to fail against "
                             f"{recovered} the other way, p={p:.3f} at alpha={alpha}, which is "
                             f"not distinguishable from noise, and the aggregate is inside the "
                             f"tolerance. Reported, not a failure.")
 
+    # Named retrieval mechanisms first, then the honest "I cannot name one", then the counting
+    # answers last: a count that moved is arithmetic over the corpus and the least actionable
+    # thing in the report, so it should not be the first line a contributor reads.
     order = {"near-duplicate dilution": 0, "term flood": 1, "tag list": 2, "recency": 3, "length": 4,
-             "ranking shift": 5, "note removed": 6, "not retrieved at any k": 7, "answer drift": 8}
+             "ranking shift": 5, "note removed": 6, "not retrieved at any k": 7,
+             "note rewritten": 7.5, "unclear": 8, "answer drift": 9}
     diagnoses = sorted((diagnose(q, baseline, corpus, snap, now, arm, index) for q, arm in regressed),
-                       key=lambda d: (order.get(d["mechanism"], 9), d["id"]))
+                       key=lambda d: (order.get(d["mechanism"], 8), d["id"]))
     causes: dict[str, list[dict]] = {}
     for d in diagnoses:
         causes.setdefault(d["mechanism"], []).append(d)
@@ -639,13 +768,18 @@ def gate(folder: str, state: Path = STATE, k: int = K, tolerance: float = TOLERA
     # difference between a report and a contradiction.
     statistical = any(v.get("p", 1.0) < v.get("alpha", 0.05) for v in paired.values())
     aggregate = any(v.get("delta", 0.0) < -tolerance for v in deltas.values())
-    if failures and not statistical and not aggregate:
+    if strict_triggered and not statistical and not aggregate:
+        verdict_basis = ("the verdict is the strict setting, not the statistics: the paired test "
+                         "cannot separate this from noise and the aggregate is inside tolerance, "
+                         "and this repository fails on any question that regresses.")
+    elif failures and not statistical and not aggregate:
         verdict_basis = ("the verdict comes from the cause named above: the paired test cannot "
                          "separate signal from noise on a set this small, and the aggregate is "
                          "inside tolerance. Both are reported for completeness, not as the reason.")
     else:
         verdict_basis = ""
     return {"verdict_basis": verdict_basis, "rename_note": rename_note,
+            "bootstrap_note": bootstrap_note, "strict": strict,
             "diagnosis_instrument": diagnosis_instrument,
             "snap": snap, "baseline": baseline, "deltas": deltas, "regressed": regressed,
             "paired": paired, "alpha": alpha, "auto": auto, "latency": latency,
@@ -731,6 +865,15 @@ def diagnose(q: dict, baseline: dict, corpus: Corpus, snap: dict,
         mech = "length"
         detail = (f"{len(longer)} added notes are more than twice the length of the gold note and rank "
                   f"above it; BM25's length normalisation cannot absorb that")
+    elif _was_edited(gid, gdoc, baseline):
+        # The commonest change to a documentation tree: someone edits the page the question was
+        # written from. The note is still there under the same path, and its text is not the
+        # text the question was built out of, which is a fact about the corpus rather than a
+        # ranking mystery, so it is named before the fallback.
+        mech = "note rewritten"
+        detail = (f"the note this question was written from was edited since the baseline "
+                  f"({len(gdoc.text.split())} words now), so the text the question was built out "
+                  f"of is no longer what the corpus holds; it now ranks {rank or 'outside the top 50'}")
     else:
         mech = "unclear"
         checked = (f"checked {len(new_above)} added documents above the gold note: none shares half its "
@@ -743,6 +886,14 @@ def diagnose(q: dict, baseline: dict, corpus: Corpus, snap: dict,
             "gold_title": gdoc.title, "gold_date": gdoc.date,
             "above": [(corpus.by_id[d].title, corpus.by_id[d].date, d not in base_ids)
                       for d in above[:5] if d in corpus.by_id]}
+
+
+def _was_edited(doc_id: str, doc, baseline: dict) -> bool:
+    """Whether the text of the note a question was written from has changed since the baseline."""
+    was = (baseline.get("doc_hashes") or {}).get(doc_id)
+    if not was:
+        return False
+    return was != hashlib.sha1(doc.text.strip().encode("utf-8")).hexdigest()
 
 
 def _counts(q: dict, doc: dict) -> bool:

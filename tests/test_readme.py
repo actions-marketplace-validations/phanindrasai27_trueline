@@ -27,8 +27,12 @@ class ReadmeStructureTest(unittest.TestCase):
         headings = [line.strip() for line in README.read_text(encoding="utf-8").splitlines()
                     if re.match(r"^##\s+\S", line)]
         self.assertGreater(len(headings), 10)
-        # the problem comes first: a stranger has to know why this exists before commands
-        self.assertEqual(headings[0], "## Why a percentage threshold is not enough")
+        # the problem comes first: a stranger has to know what this is for, what it needs and
+        # what happens when it fails before any explanation of how it works
+        self.assertEqual(headings[0], "## What it solves, and what it needs from you")
+        self.assertEqual(headings[1], "## What it prints when a change regresses retrieval")
+        self.assertEqual(headings[2], "## Put it in your CI in three steps")
+        self.assertIn("## Why a percentage threshold is not enough", headings)
         self.assertEqual(headings[-1], "## What this is not")
 
 

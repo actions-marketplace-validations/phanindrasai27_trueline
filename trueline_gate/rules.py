@@ -70,6 +70,15 @@ RULES: dict[str, dict] = {
                      "corpus, not about retrieval"),
         "source": "none: this is a rule about when to trust the baseline",
     },
+    "note rewritten": {
+        "fix": ("if the new text is the one you want, re-baseline with `trueline init --force`; "
+                "if not, restore the text the question was built from"),
+        "basis": "protocol",
+        "evidence": ("the note the question was written from is still in the corpus under the same "
+                     "path, and its text changed. The question is built out of that text, so the "
+                     "expectation moved with it. That is a fact about the corpus, not about retrieval"),
+        "source": "none: this is a rule about when to trust the baseline",
+    },
     "note removed": {
         "fix": "restore the note, or retire the question with `trueline init --force`",
         "basis": "protocol",

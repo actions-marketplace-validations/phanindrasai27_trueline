@@ -7,11 +7,11 @@ branding:
 
 inputs:
   folder:
-    description: "The notes or documents folder to index."
+    description: "The notes or documents folder to index. Empty means read it from .trueline/config.json, which is where it belongs: the folder is a property of the corpus, not of the workflow."
     required: false
-    default: "."
+    default: ""
   exclude:
-    description: "One path pattern per line. Use the same patterns as trueline init --exclude. Each line is taken literally, including any leading or trailing spaces; only a carriage return from a CRLF file is removed."
+    description: "One path pattern per line. Use the same patterns as trueline init --exclude. Each line is taken literally, including any leading or trailing spaces; only a carriage return from a CRLF file is removed. Empty means read the list from .trueline/config.json."
     required: false
     default: ""
   state:
@@ -19,9 +19,9 @@ inputs:
     required: false
     default: ".trueline"
   tolerance:
-    description: "Allowed drop in recall before the gate fails."
+    description: "Allowed drop in recall before the gate fails. Empty means read it from .trueline/config.json, then 0.05."
     required: false
-    default: "0.05"
+    default: ""
   full:
     description: "Also gate the dense and hybrid arms. Needs the dense extra and a dense baseline."
     required: false
@@ -36,6 +36,10 @@ inputs:
     default: ""
   install:
     description: "Install this action's package before running. Set false if it is already on PATH."
+    required: false
+    default: "true"
+  bootstrap:
+    description: "When the base ref has no committed baseline, build one from that ref's corpus for this run instead of stopping. This is what makes the first pull request in a repository gate anything. Set false to fail closed instead."
     required: false
     default: "true"
   report:
@@ -69,5 +73,6 @@ runs:
         INPUT_INSTALL: ${{ inputs.install }}
         INPUT_BASELINE_REF: ${{ inputs.baseline-ref }}
         INPUT_REPORT: ${{ inputs.report }}
+        INPUT_BOOTSTRAP: ${{ inputs.bootstrap }}
         TRUELINE_PACKAGE: ${{ github.action_path }}
       run: bash "${{ github.action_path }}/scripts/action-gate.sh"

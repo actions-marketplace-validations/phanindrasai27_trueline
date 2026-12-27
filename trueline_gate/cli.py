@@ -15,7 +15,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, dense, regress, retrievers
+from . import __version__, config, dense, regress, retrievers
 
 # Exit codes are a contract the action and any wrapper depends on:
 #   0  passed
@@ -28,9 +28,33 @@ def _pct(v: float | None) -> str:
     return "  -  " if v is None else f"{v:.2f}"
 
 
+def _fill_defaults(a) -> None:
+    """The values that are neither on the command line nor in the config file."""
+    if getattr(a, "exclude", None) is None:
+        a.exclude = []
+    for name, default in (("questions", 0), ("k", regress.K), ("tolerance", regress.TOLERANCE),
+                          ("alpha", regress.ALPHA), ("latency_factor", 0.0)):
+        if hasattr(a, name) and getattr(a, name) is None:
+            setattr(a, name, default)
+    if getattr(a, "strict", None) is None:
+        a.strict = False
+
+
+def _need_folder(a) -> None:
+    """Every verb needs a corpus, and a missing one is a usage error worth explaining."""
+    if getattr(a, "folder", None):
+        return
+    raise SystemExit(
+        "no folder to index. Pass --folder PATH, or commit a .trueline/config.json with "
+        "{\"folder\": \"notes\"} so that the workflow and every contributor use the same "
+        "one. The action reads that file too, so the workflow needs no `with:` block.")
+
+
 def cmd_init(a) -> int:
+    _need_folder(a)
     retriever = retrievers.load(a.retriever) if getattr(a, "retriever", None) else None
-    res = regress.init(a.folder, limit=a.questions, state=Path(a.state), force=a.force, full=a.full,
+    res = regress.init(a.folder, limit=a.questions, state=Path(a.state), force=a.force,
+                       full=bool(a.full),
                        retriever=retriever, retriever_name=a.retriever or "bm25", exclude=a.exclude)
     b, qs = res["baseline"], res["questions"]
     if a.json:
@@ -59,7 +83,8 @@ def cmd_init(a) -> int:
 
 
 def cmd_run(a) -> int:
-    r = regress.run(a.folder, state=Path(a.state), k=a.k, full=a.full, exclude=a.exclude)
+    _need_folder(a)
+    r = regress.run(a.folder, state=Path(a.state), k=a.k, full=bool(a.full), exclude=a.exclude)
     snap, base = r["snap"], r["baseline"]
     if a.json:
         print(json.dumps({
@@ -103,6 +128,7 @@ def cmd_run(a) -> int:
 
 
 def cmd_gate(a) -> int:
+    _need_folder(a)
     # Bad configuration is not a regression, and NaN/Infinity are not JSON numbers.
     for flag, value in (("--tolerance", a.tolerance), ("--alpha", a.alpha),
                         ("--latency-factor", a.latency_factor)):
@@ -117,7 +143,8 @@ def cmd_gate(a) -> int:
     g = regress.gate(a.folder, state=Path(a.state), k=a.k, tolerance=a.tolerance, full=full,
                      baseline_ref=a.baseline_ref, sample=a.sample, alpha=a.alpha,
                      latency_factor=a.latency_factor, retriever=retriever,
-                     retriever_name=a.retriever or "bm25", exclude=a.exclude)
+                     retriever_name=a.retriever or "bm25", exclude=a.exclude,
+                     bootstrap=bool(a.bootstrap), strict=bool(a.strict))
     snap, base = g["snap"], g["baseline"]
     if getattr(a, "report", None):
         from . import report
@@ -132,6 +159,8 @@ def cmd_gate(a) -> int:
                           "causes": {k: len(v) for k, v in g["causes"].items()},
                           "paired": g["paired"], "alpha": g["alpha"], "latency": g["latency"],
                           "retriever": g.get("retriever"),
+                          "bootstrapped_from": base.get("bootstrapped_from"),
+                          "strict": g.get("strict"),
                           
                           "added": len(g["added"]), "removed": len(g["removed"])}, indent=2))
         return 1 if g["failed"] else 0
@@ -190,6 +219,8 @@ def cmd_gate(a) -> int:
         elif not g.get("dense_note"):
             print("  auto  lexical only: this baseline has no dense arms to compare against. "
                   "`trueline init --full` stores them, then the dense and hybrid arms are gated too")
+    if g.get("bootstrap_note"):
+        print(f"  note  {g['bootstrap_note']}")
     if g.get("rename_note"):
         print(f"  note  {g['rename_note']}")
     if g.get("verdict_basis"):
@@ -226,7 +257,9 @@ def cmd_gate(a) -> int:
             first = items[0]
             print(f"    {len(items):>2}  {mech:<26} {first['detail']}")
         print("\n  first failure:")
-        first = g["diagnoses"][0]
+        # the first failure a reader meets should be one that names a mechanism, not a count
+        first = next((d for d in g["diagnoses"] if d["mechanism"] != "answer drift"),
+                     g["diagnoses"][0])
         print(f"    {first['id']}  {first['question']}")
         print(f"    {first['detail']}")
         print(f"    fix: {first['fix']}")
@@ -244,6 +277,7 @@ def cmd_gate(a) -> int:
 
 def cmd_answers(a) -> int:
     """Answer-level metrics. Never part of the gate: the fast path stays keyless."""
+    _need_folder(a)
     state = Path(a.state)
     snap = regress.snapshot(a.folder, state, exclude=a.exclude)
     if not snap["docs"]:
@@ -300,6 +334,7 @@ def cmd_answers(a) -> int:
 
 
 def cmd_explain(a) -> int:
+    _need_folder(a)
     state = Path(a.state)
     questions = {q["id"]: q for q in regress.load_questions(state)}
     if a.question_id not in questions:
@@ -348,51 +383,69 @@ def cmd_explain(a) -> int:
 
 
 
+def _also_after_the_verb(p) -> None:
+    """Accept --state and --config on either side of the verb.
+
+    People type `trueline gate --state x` as often as `trueline --state x gate`, and being
+    told an argument is unrecognized is a poor answer to a reasonable guess. SUPPRESS means
+    a subparser only writes the value when it is actually given, so it cannot clobber the
+    global one with a default.
+    """
+    p.add_argument("--state", default=argparse.SUPPRESS,
+                   help="where the baseline lives (the global --state, accepted here too)")
+    p.add_argument("--config", default=argparse.SUPPRESS, metavar="PATH",
+                   help="read the settings from this file (the global --config, accepted here too)")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="trueline", description="a regression test for retrieval")
     ap.add_argument("--state", default=str(regress.STATE), help="where the baseline lives (default .trueline)")
+    ap.add_argument("--config", default=None, metavar="PATH",
+                    help="read the settings from this file instead of <state>/config.json")
     sub = ap.add_subparsers(dest="verb", required=True)
 
     p = sub.add_parser("init", help="build questions, seal a split, store a baseline")
-    p.add_argument("--exclude", action="append", default=[], metavar="PATTERN",
+    p.add_argument("--exclude", action="append", default=None, metavar="PATTERN",
                    help="skip relative paths matching a case-sensitive glob (repeatable)")
-    p.add_argument("--folder", required=True)
-    p.add_argument("--questions", type=int, default=0,
+    p.add_argument("--folder", default=None)
+    p.add_argument("--questions", type=int, default=None,
                    help="how many questions to build; 0 scales it with the corpus (40 up to a "
                         "hundred documents, then half the document count, capped at 1000)")
     p.add_argument("--force", action="store_true", help="replace an existing baseline")
-    p.add_argument("--full", action="store_true",
+    p.add_argument("--full", action="store_true", default=None,
                    help="also store a dense and hybrid baseline (needs the dense extra)")
     p.add_argument("--retriever", default=None,
                    help="module:factory returning an object with search(query, k); gate your "
                         "own retriever instead of the built-in BM25")
     p.add_argument("--json", action="store_true")
+    _also_after_the_verb(p)
     p.set_defaults(fn=cmd_init)
 
     p = sub.add_parser("run", help="the arms, the verdict, the prescription")
-    p.add_argument("--exclude", action="append", default=[], metavar="PATTERN",
+    p.add_argument("--exclude", action="append", default=None, metavar="PATTERN",
                    help="skip relative paths matching a case-sensitive glob (repeatable)")
-    p.add_argument("--folder", required=True)
-    p.add_argument("--k", type=int, default=regress.K)
-    p.add_argument("--full", action="store_true",
+    p.add_argument("--folder", default=None)
+    p.add_argument("--k", type=int, default=None)
+    p.add_argument("--full", action="store_true", default=None,
                    help="also run the arms that need a local embedding model (slow, not offline)")
     p.add_argument("--json", action="store_true")
+    _also_after_the_verb(p)
     p.set_defaults(fn=cmd_run)
 
     p = sub.add_parser("gate", help="compare with the baseline, exit 1 on regression")
-    p.add_argument("--exclude", action="append", default=[], metavar="PATTERN",
+    p.add_argument("--exclude", action="append", default=None, metavar="PATTERN",
                    help="skip relative paths matching a case-sensitive glob (repeatable)")
-    p.add_argument("--folder", required=True)
-    p.add_argument("--k", type=int, default=regress.K)
-    p.add_argument("--tolerance", type=float, default=regress.TOLERANCE,
+    p.add_argument("--folder", default=None)
+    p.add_argument("--k", type=int, default=None)
+    p.add_argument("--tolerance", type=float, default=None,
                    help="the aggregate guard: how much recall may drop before the gate fails")
-    p.add_argument("--alpha", type=float, default=regress.ALPHA,
+    p.add_argument("--alpha", type=float, default=None,
                    help="the paired test: significance for a per-question change to count as real")
-    p.add_argument("--latency-factor", type=float, default=0.0,
+    p.add_argument("--latency-factor", type=float, default=None,
                    help="fail when median retrieval time grows by more than this factor, e.g. 3; "
                         "0 reports the ratio without failing, which is the default because a "
                         "shared CI runner is noisy")
-    p.add_argument("--full", action="store_true",
+    p.add_argument("--full", action="store_true", default=None,
                    help="gate the dense and hybrid arms; this is the default when a local "
                         "embedding backend is installed")
     p.add_argument("--fast", action="store_true",
@@ -403,34 +456,47 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--baseline-ref", default=None,
                    help="read the baseline and questions from this git ref, e.g. origin/main; "
                         "required on a pull request, or the branch is compared with itself")
+    p.add_argument("--strict", action=argparse.BooleanOptionalAction, default=None,
+                   help="fail on any question that regresses, however few, instead of waiting "
+                        "for the paired test to reach significance; the verdict then says the "
+                        "statistics could not tell it from noise")
+    p.add_argument("--bootstrap", action=argparse.BooleanOptionalAction, default=True,
+                   help="when --baseline-ref has no committed baseline, build one from that "
+                        "ref's corpus for this run and say so, instead of refusing to gate; "
+                        "--no-bootstrap refuses instead")
     p.add_argument("--sample", type=int, default=0,
                    help="score at most N dev questions, chosen by hash; for very large corpora")
     p.add_argument("--report", default=None,
                    help="write the verdict as a file: .html for a dark page a human can read, "
                         ".md for a pull request comment")
     p.add_argument("--json", action="store_true")
+    _also_after_the_verb(p)
     p.set_defaults(fn=cmd_gate)
 
     p = sub.add_parser("answers", help="answer-level metrics, opt-in and separate from the gate")
-    p.add_argument("--exclude", action="append", default=[], metavar="PATTERN",
+    p.add_argument("--exclude", action="append", default=None, metavar="PATTERN",
                    help="skip relative paths matching a case-sensitive glob (repeatable)")
-    p.add_argument("--folder", required=True, help="the folder to answer questions from")
+    p.add_argument("--folder", default=None, help="the folder to answer questions from")
     p.add_argument("--k", type=int, default=regress.K, help="how many documents to read per question")
     p.add_argument("--limit", type=int, default=40, help="how many dev questions to answer")
     p.add_argument("--judge", action="store_true",
                    help="also ask a model to grade the answers (needs TRUELINE_LLM_URL)")
     p.add_argument("--json", action="store_true")
+    _also_after_the_verb(p)
     p.set_defaults(fn=cmd_answers)
 
     p = sub.add_parser("explain", help="which mechanism made one question fail")
     p.add_argument("question_id")
-    p.add_argument("--folder", required=True)
+    p.add_argument("--folder", default=None)
     p.add_argument("--json", action="store_true")
+    _also_after_the_verb(p)
     p.set_defaults(fn=cmd_explain)
 
     ap.add_argument("--version", action="version", version=f"trueline {__version__}")
     a = ap.parse_args(argv)
     try:
+        config.apply(a, config.load(Path(a.state), a.config))
+        _fill_defaults(a)
         return a.fn(a)
     except SystemExit as exc:            # a configuration error, not a verdict
         if isinstance(exc.code, int):

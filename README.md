@@ -10,6 +10,154 @@ make demo-gate      # from a clone: the first gate passes, the second must fail
 
 It needs Python 3.10 and nothing else. That command builds two small corpora, gates both, and prints the reason the second one failed.
 
+## What it solves, and what it needs from you
+
+One failure, and only one: a change to your documents or your index that makes retrieval
+worse without making anything else fail. A chunker edit, a re-import, a folder of meeting
+notes added, a page rewritten. Nothing throws, the tests still pass, and a week later
+someone cannot find a note you know is in there.
+
+What it needs from you is a folder and one small file:
+
+- **the folder** your documents live in, Markdown, text, HTML, docx, PDF, source code or
+  transcripts. Not a notes app, not an index: the files;
+- **`.trueline/config.json`**, committed next to the baseline, naming that folder. Three
+  lines of JSON, described in [the three steps](#put-it-in-your-ci-in-three-steps). It is a
+  file so that the corpus scope is reviewed with the corpus, and so the workflow does not
+  repeat it.
+
+What it needs from the machine is Python 3.10 and nothing else. No key, no model, no
+network, no GPU. The fast gate is a BM25 index over your documents: measured at 50,000
+documents in 9.4 s cold and 5.4 s warm ([docs/benchmarks.md](docs/benchmarks.md)), and
+half a second on a 163-page documentation tree.
+
+What the first baseline costs, measured on a repository that is not this one: FastAPI's own
+documentation, 163 pages and 8,263 commits of history, `trueline init` took 13.7 s and wrote
+a 110 KB baseline. That is the one-off. Every later gate on the same tree took 0.5 s.
+
+What happens when it fails is the rest of this page, and it is the part that matters: an
+exit code, the questions that broke, the mechanism, and the fix, in the build log where the
+person who broke it is already looking.
+
+## What it prints when a change regresses retrieval
+
+Real output, from the command `make demo-gate` runs. Nothing is edited for length: the
+latency line and the `auto` line are part of it.
+
+```console
+$ trueline --state .trueline-demo gate --folder demo/corpus-v2
+trueline gate  demo/corpus-v2
+  baseline 2026-12-20T19:26  61 docs  digest 61b4aec97a42
+  now      110 docs  digest c21d92dc7c2e  (+50, -1)
+
+  arm C  bm25           recall@5 0.93 -> 0.70   -0.22   FAIL
+  latency  median 0.05 ms -> 0.06 ms  1.19x  (reported only)
+
+  paired  arm C  6 broke, 0 recovered of 6 questions that changed state  p=0.016 (alpha 0.05)  distinguishable from noise
+  auto  lexical only: no embedding backend installed, so the dense arms are not gated. the `dense` extra (`pip install .[dense]`) adds them, offline after the first download
+
+  10 counting answer(s) moved because the corpus grew, which is arithmetic, not a regression: 3 to 9 (6 added notes mention it), 4 to 24 (20 added notes mention it), 4 to 24 (20 added notes mention it)
+  re-baseline deliberately if the new counts are the ones you want to hold
+
+  6 of 46 dev questions regressed, 2 causes:
+     2  near-duplicate dilution    6 documents added since the baseline sit above the gold note and share 58%, 58%, 58% of their words with it
+     4  term flood                 12 added notes contain 71%, 71%, 71% of the question's words and answer none of it; the gold note is now at rank 18
+
+  first failure:
+    q-lexical-010  What did I write about legal and wants?
+    6 documents added since the baseline sit above the gold note and share 58%, 58%, 58% of their words with it
+    fix: dedupe on ingest, keeping the newest copy of a near-identical note
+    basis: measured (a negative result from building this tool: collapsing near-identical threads after ranking did not recover recall)
+
+  exit 1: retrieval regressed against the stored baseline. `trueline explain <id>` for one question.
+```
+
+One question, taken apart. The cause is named, the fix is named, and the fix says what it is based on:
+
+```console
+$ trueline --state .trueline-demo explain q-lexical-010 --folder demo/corpus-v2
+trueline explain  q-lexical-010
+  question  What did I write about legal and wants?
+  answer    Log retention is 30 days, and legal wants 90.
+  gold      d47be4111b3  'Log retention notes' (2024-02-27)
+  baseline  pass  rank 1
+  now       rank 7
+
+  cause     near-duplicate dilution
+  6 documents added since the baseline sit above the gold note and share 58%, 58%, 58% of their words with it
+  fix       dedupe on ingest, keeping the newest copy of a near-identical note
+  basis     measured: the ranking-time version of this fix was tried and failed: collapsing near-identical threads after ranking did not recover recall, so the fix has to happen before indexing
+  source    a negative result from building this tool: collapsing near-identical threads after ranking did not recover recall
+
+  ranked above the gold note:
+    new  2026-12-19  Log retention notes
+    new  2026-12-20  Log retention notes
+    new  2026-12-21  Log retention notes
+    new  2026-12-22  Log retention notes
+    new  2026-12-23  Log retention notes
+```
+
+## Put it in your CI in three steps
+
+**1. Commit one file.** The settings live with the corpus, not in the workflow:
+
+```json
+{
+  "folder": "notes"
+}
+```
+
+`.trueline/config.json`. It can also hold `exclude` (a list of glob patterns), `tolerance`,
+`k`, `alpha`, `latency_factor`, `full`, `strict` and `retriever`, and every one of them is a
+flag too. A flag on the command line wins over the file. A key this version does not read is
+an error that names the keys it does read, because a setting that is silently ignored is
+worse than one that is missing.
+
+`strict` is the one to read about before you set it. By default a single question that
+regresses is a warning, because the paired test needs five one-way flips before it can tell a
+change from noise. On a documentation tree no single page sources more than one question, so
+no single rewritten page can ever fail a build. `strict` fails on any question that
+regresses, and says in the verdict that the statistics disagree with it. Measured on both
+paths in [docs/adoption.md](docs/adoption.md).
+
+**2. Add the workflow.** The action reads that file, so there is nothing to configure here:
+
+```yaml
+- uses: actions/checkout@v4
+  with: { fetch-depth: 0 }     # the baseline is read from the base branch
+- uses: actions/setup-python@v5
+  with: { python-version: "3.11" }
+- uses: phanindrasai27/trueline@v1
+```
+
+**3. Open a pull request.** The first one in a repository has no baseline on the base branch,
+because nobody has run `init` yet, and refusing to gate there would be a dead end. So the
+gate builds one from the base branch's own corpus for that run, grades the branch against it,
+and says so in the log. Same corpus, same questions, same retriever: the only difference from
+a committed baseline is that it is rebuilt instead of read, which costs the `init` above
+(13.7 s on those 163 pages).
+
+To stop rebuilding it, commit the baseline on the branch you merge into:
+
+```bash
+trueline init --folder notes
+git add .trueline && git commit -m "retrieval baseline"
+```
+
+That is 110 KB: `baseline.json`, `questions.jsonl` and a `.gitignore` that keeps the corpus
+snapshot, which every gate run rebuilds, out of the commit. From then on the gate reads it,
+and the question set stops moving under you. What the awkward parts actually cost, measured
+while adopting this on a repository that is not this one, is in
+[docs/adoption.md](docs/adoption.md).
+
+The config file and the first-baseline behaviour need 0.5.0 or later. The action always runs
+its own tag, so CI gets them either way; if `pip install trueline-gate` gives you 0.4.x, use
+`pip install .` from a clone for the local commands until the next release.
+
+What a contributor sees when their pull request regresses is the block above this section:
+the exit code, the questions, the cause, the fix, and the note that says which baseline it
+compared against. Nothing to install, nothing to run locally.
+
 ## Why a percentage threshold is not enough
 
 4,000 notes, 364 questions of which 291 are dev, 138 with an answer that currently comes back. Five notes get flooded with short notes repeating their words, the shape an index dump leaves behind. Six questions stop working. Recall falls 2.0%.
@@ -87,64 +235,6 @@ Four arms, one corpus, one question set: `trueline run --folder <corpus> --full`
 whatever corpus you point it at, and that is the only place those numbers live. There is no committed
 full-arm table in this README because the corpus it would describe is not in the repo, and a number
 without its corpus is not a measurement.
-
-## What a red gate looks like
-
-Real output, from the command `make demo-gate` runs. Nothing is edited for length: the
-latency line and the `auto` line are part of it.
-
-```console
-$ trueline --state .trueline-demo gate --folder demo/corpus-v2
-trueline gate  demo/corpus-v2
-  baseline 2026-12-20T19:26  61 docs  digest 61b4aec97a42
-  now      110 docs  digest c21d92dc7c2e  (+50, -1)
-
-  arm C  bm25           recall@5 0.93 -> 0.70   -0.22   FAIL
-  latency  median 0.05 ms -> 0.06 ms  1.19x  (reported only)
-
-  paired  arm C  6 broke, 0 recovered of 6 questions that changed state  p=0.016 (alpha 0.05)  distinguishable from noise
-  auto  lexical only: no embedding backend installed, so the dense arms are not gated. the `dense` extra (`pip install .[dense]`) adds them, offline after the first download
-
-  10 counting answer(s) moved because the corpus grew, which is arithmetic, not a regression: 3 to 9 (6 added notes mention it), 4 to 24 (20 added notes mention it), 4 to 24 (20 added notes mention it)
-  re-baseline deliberately if the new counts are the ones you want to hold
-
-  6 of 46 dev questions regressed, 2 causes:
-     2  near-duplicate dilution    6 documents added since the baseline sit above the gold note and share 58%, 58%, 58% of their words with it
-     4  term flood                 12 added notes contain 71%, 71%, 71% of the question's words and answer none of it; the gold note is now at rank 18
-
-  first failure:
-    q-lexical-010  What did I write about legal and wants?
-    6 documents added since the baseline sit above the gold note and share 58%, 58%, 58% of their words with it
-    fix: dedupe on ingest, keeping the newest copy of a near-identical note
-    basis: measured (a negative result from building this tool: collapsing near-identical threads after ranking did not recover recall)
-
-  exit 1: retrieval regressed against the stored baseline. `trueline explain <id>` for one question.
-```
-
-One question, taken apart. The cause is named, the fix is named, and the fix says what it is based on:
-
-```console
-$ trueline --state .trueline-demo explain q-lexical-010 --folder demo/corpus-v2
-trueline explain  q-lexical-010
-  question  What did I write about legal and wants?
-  answer    Log retention is 30 days, and legal wants 90.
-  gold      d47be4111b3  'Log retention notes' (2024-02-27)
-  baseline  pass  rank 1
-  now       rank 7
-
-  cause     near-duplicate dilution
-  6 documents added since the baseline sit above the gold note and share 58%, 58%, 58% of their words with it
-  fix       dedupe on ingest, keeping the newest copy of a near-identical note
-  basis     measured: the ranking-time version of this fix was tried and failed: collapsing near-identical threads after ranking did not recover recall, so the fix has to happen before indexing
-  source    a negative result from building this tool: collapsing near-identical threads after ranking did not recover recall
-
-  ranked above the gold note:
-    new  2026-12-19  Log retention notes
-    new  2026-12-20  Log retention notes
-    new  2026-12-21  Log retention notes
-    new  2026-12-22  Log retention notes
-    new  2026-12-23  Log retention notes
-```
 
 ## Point it at your own notes
 
@@ -260,23 +350,12 @@ They cannot know your corpus ids. If your documents carry no `id` or `source` in
 
 The baseline records the median retrieval time per question and every gate prints the ratio. It is reported, not enforced, unless you ask: `trueline gate --folder notes --latency-factor 3` fails when the median triples. The default is advisory because timing on a shared runner is noisy, and a check that flaps is worse than no check.
 
-## In CI
+## What the action does with your baseline
 
-`action.yml` is a composite action. It installs the package from its own checkout, runs the gate, and exposes `verdict` and `exit-code`.
-
-```yaml
-- uses: actions/checkout@v4
-  with:
-    fetch-depth: 0         # the baseline is read from the base branch
-- uses: actions/setup-python@v5
-  with: { python-version: "3.11" }
-- uses: phanindrasai27/trueline@v1.3.2
-  with:
-    folder: notes          # what to index
-    state: .trueline       # where the baseline lives, committed
-    tolerance: "0.05"      # how much recall may drop before it fails
-    fail-on-regression: "true"
-```
+`action.yml` is a composite action. It installs the package from its own checkout, runs the
+gate, and exposes `verdict` and `exit-code`. Everything in `.trueline/config.json` is read
+here, so the workflow stays three lines; the inputs below are for the cases where the
+workflow does need a say.
 
 `fetch-depth: 0` is recommended. On a pull request the action reads the baseline from
 `origin/<base>` and fetches that ref itself when it is not already in the checkout, so a
@@ -284,18 +363,21 @@ shallow clone will usually still work. The recommendation is about the failure m
 that fetch does not succeed: the action stops with exit 3 and says which ref it could not
 get, rather than grading the branch against itself.
 
-If you built the baseline with `--exclude`, use an action revision that supports
-`exclude` and add it under `with`. Give the same patterns, one per line,
-without shell quotes. For example, for `--exclude 'archive/*' --exclude '*/drafts/*'`:
+Exclusions go in the same config file, so the baseline and the gate cannot disagree about
+which files are in the corpus:
 
-```yaml
-    exclude: |
-      archive/*
-      */drafts/*
+```json
+{
+  "folder": "notes",
+  "exclude": ["archive/*", "*/drafts/*"]
+}
 ```
 
-A different set of patterns stops the action with exit code 2, even when
-`fail-on-regression` is false.
+Matching is case-sensitive against the whole relative path. If the patterns on a run differ
+from the ones the baseline was built with, the gate stops with exit code 2 and prints the
+`init` command that would rebuild the baseline with the ones you asked for, even when
+`fail-on-regression` is false. Two different sets of patterns index two different corpora,
+and their numbers are not comparable.
 
 `verdict` is `pass`, `fail` or `error`, and it is written even when the step fails, so you can comment on a pull request instead of only blocking it. `error` means the gate could not run, which is not a regression: `exit-code` is `2` when the tool refuses a configuration (the `--exclude` patterns differ from the ones the baseline was built with, or the run's `k` differs from the baseline's), `3` when the base ref, or its `state/baseline.json`, is not in the checkout, and the tool's own exit code for anything else. The baseline is a file, and committing it is what makes the comparison mean anything.
 
@@ -305,7 +387,17 @@ On a branch the checkout contains the corpus change, so a baseline the branch re
 trueline gate --folder notes --baseline-ref origin/main
 ```
 
-The action passes `origin/<base branch>` automatically on pull requests, and fails closed when it cannot read it. `tests/test_pr_baseline.py` builds a real repository and asserts both halves.
+The action passes `origin/<base branch>` automatically on pull requests. When that ref is not
+in the checkout at all it fails closed, with exit 3 and the ref it could not read, rather than
+grading the branch against itself. When the ref is there but carries no baseline, it builds
+one from that ref's corpus and says so, which is what makes a repository's first pull request
+gate anything. `tests/test_pr_baseline.py` builds a real repository and asserts every one of
+those paths.
+
+The action also takes `bootstrap: false`, which turns the first-baseline behaviour into a
+failure instead: the step stops with exit 3 and says the base branch has no baseline. Use it
+when you want a repository that has not committed a baseline to be visibly wrong rather than
+quietly bootstrapped.
 
 ## Let the agent gate itself
 

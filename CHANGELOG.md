@@ -5,6 +5,58 @@ Xeon 8375C, 2 GB RAM, Python 3.10), on a corpus the repository can rebuild: the 
 from `demo/make_demo.py`, 4,000 and 50,000 documents from `tools/make_wide.py`, or the
 fixtures. A figure whose corpus is not one of those does not belong here.
 
+## 0.5.0, 27 December 2026
+
+Adopting this on a repository that is not this one, and the five things that stopped us.
+The measurements are in `docs/adoption.md`; the repository was FastAPI's own documentation,
+163 pages and 8,263 commits, which nobody built for this tool.
+
+### Settings in the repository, not the workflow
+
+`.trueline/config.json` holds `folder`, `exclude`, `tolerance`, `k`, `alpha`,
+`latency_factor`, `full`, `strict` and `retriever`. Both the CLI and the action read it, so
+the action's workflow needs no `with:` block and the definition of the corpus lives next to
+the corpus. A command-line flag still wins over the file. A key this version does not read
+is an error that lists the keys it does read, rather than a setting that is silently ignored.
+
+### The first pull request gates instead of stopping
+
+`--baseline-ref` on a ref with no committed baseline used to be exit 3, at the exact moment a
+repository first tries the tool. The gate now builds a baseline from that ref's own corpus
+for the run, grades the branch against it, and says so. `--no-bootstrap`, or
+`bootstrap: false` on the action, keeps the old fail-closed behaviour.
+
+### Strict mode
+
+`gate --strict` fails on a single question that regresses instead of waiting for the paired
+test to reach significance, and the verdict says the statistics could not tell it from noise
+rather than implying they could. On the FastAPI corpus one rewritten page broke two of a
+hundred dev questions at p=0.250: a warning by default, a failed build under `--strict`.
+
+### A rewritten note is a named cause
+
+`note rewritten`: the note a question was written from is still in the corpus under the same
+path, and its text changed. Six rewritten pages of that corpus produced thirteen regressions,
+six of which used to report `unclear`; they now name the mechanism and print the choice
+between re-baselining and restoring the text.
+
+### The committed baseline is 110 KB, not 1.8 MB
+
+`init` writes a `.gitignore` into the state directory that keeps the corpus snapshot and the
+embedding cache out of the commit. `gate` rebuilds both from the folder on every run, and on
+a 163-document tree the snapshot was 1.7 MB of the 1.8 MB.
+
+### Refusals name the command that fixes them
+
+The `--exclude` mismatch prints the `init --force` invocation with the patterns you asked
+for. A `k` mismatch names the flag that works. A missing baseline says what writes one and
+what CI does instead. A missing folder says where the config file goes.
+
+### The README, read as a stranger reads it
+
+What it solves, what it needs and what it prints when it fails now come before any
+explanation of how it works, and the three-step adoption path comes before the theory.
+
 ## Unreleased
 
 ### Retry when the connection is reset
