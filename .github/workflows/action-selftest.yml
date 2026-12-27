@@ -1,0 +1,66 @@
+name: action
+
+# Exercises the composite action in action.yml the way a stranger uses it, so the wrapper
+# is tested rather than only the CLI it shells out to. Two runs on the demo corpora: one
+# that must pass on the corpus its baseline was built from, one that must fail on the
+# corpus that moved. baseline-ref: none is the documented way to test the action against a
+# baseline built inside the same job; the pull-request baseline path is covered by
+# tests/test_pr_baseline.py and by retrieval-gate.yml.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: action-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build the demo corpora and baseline the first one
+        run: |
+          python demo/make_demo.py
+          python -m pip install --quiet --disable-pip-version-check .
+          trueline --state .trueline-demo init --folder demo/corpus-v1
+
+      - name: The action passes on the corpus its baseline was built from
+        id: clean
+        uses: ./
+        with:
+          folder: demo/corpus-v1
+          state: .trueline-demo
+          baseline-ref: none
+          install: "false"
+
+      - name: The action fails on the corpus that moved
+        id: moved
+        continue-on-error: true
+        uses: ./
+        with:
+          folder: demo/corpus-v2
+          state: .trueline-demo
+          baseline-ref: none
+          install: "false"
+
+      - name: Both verdicts are the ones the action promises
+        run: |
+          echo "clean: verdict=${{ steps.clean.outputs.verdict }} exit-code=${{ steps.clean.outputs.exit-code }}"
+          echo "moved: verdict=${{ steps.moved.outputs.verdict }} exit-code=${{ steps.moved.outputs.exit-code }}"
+          test "${{ steps.clean.outputs.verdict }}" = "pass" || { echo "::error::the action did not pass on the corpus its baseline was built from"; exit 1; }
+          test "${{ steps.moved.outcome }}" = "failure" || { echo "::error::the action passed on a corpus that regressed"; exit 1; }
+          test "${{ steps.moved.outputs.verdict }}" = "fail" || { echo "::error::the verdict output was not fail"; exit 1; }
+          test "${{ steps.moved.outputs.exit-code }}" = "1" || { echo "::error::the exit-code output was not 1"; exit 1; }

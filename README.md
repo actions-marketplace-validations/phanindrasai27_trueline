@@ -266,15 +266,23 @@ The baseline records the median retrieval time per question and every gate print
 
 ```yaml
 - uses: actions/checkout@v4
+  with:
+    fetch-depth: 0         # the baseline is read from the base branch
 - uses: actions/setup-python@v5
   with: { python-version: "3.11" }
-- uses: phanindrasai27/trueline@v1.3.0
+- uses: phanindrasai27/trueline@v1.3.2
   with:
     folder: notes          # what to index
     state: .trueline       # where the baseline lives, committed
     tolerance: "0.05"      # how much recall may drop before it fails
     fail-on-regression: "true"
 ```
+
+`fetch-depth: 0` is recommended. On a pull request the action reads the baseline from
+`origin/<base>` and fetches that ref itself when it is not already in the checkout, so a
+shallow clone will usually still work. The recommendation is about the failure mode when
+that fetch does not succeed: the action stops with exit 3 and says which ref it could not
+get, rather than grading the branch against itself.
 
 If you built the baseline with `--exclude`, use an action revision that supports
 `exclude` and add it under `with`. Give the same patterns, one per line,
