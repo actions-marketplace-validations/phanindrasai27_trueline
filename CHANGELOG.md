@@ -7,6 +7,11 @@ fixtures. A figure whose corpus is not one of those does not belong here.
 
 ## Unreleased
 
+### Retry when the connection is reset
+
+The client now tries again when the connection to the model server is reset. If every
+attempt fails, it raises `LLMError` with the "local model unreachable" message. #69.
+
 ### Retry backoff after the last attempt
 
 The client no longer sleeps after the final failed request, avoiding one unused retry delay. #63.

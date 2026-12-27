@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import os
 import time
-import urllib.error
 import urllib.request
 
 BASE_URL = os.environ.get("TRUELINE_LLM_URL", "http://127.0.0.1:8080/v1")
@@ -46,7 +45,7 @@ def chat(messages: list[dict], temperature: float = 0.0, max_tokens: int = 400,
             with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
                 data = json.loads(r.read().decode())
             return data["choices"][0]["message"]["content"]
-        except (urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError) as exc:
+        except (TimeoutError, KeyError, json.JSONDecodeError, OSError) as exc:
             last = exc
             if attempt < retries:
                 time.sleep(2 * (attempt + 1))
