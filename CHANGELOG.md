@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### The README shows the whole output, not an abridged one
+
+The `check` example was presented as a command's output with two lines missing: the one naming
+the counting questions the score excludes and the one stating what a question set that size can
+and cannot tell you. Every number in it was true and the omitted line was the one that says what
+the number leaves out, which is the same defect as a claim without its scope. The block is now
+the complete output, and the prose no longer repeats what the block says.
+
 Every number below was measured on the machine described in `docs/benchmarks.md` (1 vCPU,
 Xeon 8375C, 2 GB RAM, Python 3.10), on a corpus the repository can rebuild: the demo corpora
 from `demo/make_demo.py`, 4,000 and 50,000 documents from `tools/make_wide.py`, or the
