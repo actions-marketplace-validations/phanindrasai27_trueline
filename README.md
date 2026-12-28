@@ -119,12 +119,22 @@ trueline check  vault/notes
 
   why the other 95 miss
       95  tie         more notes contain every word than fit in the top 5, so the top 5 is a coin flip among them
+          e.g. What did I write about daily and notes?
+               290 notes contain every word of the question and only 5 fit in the top 5, so the answer is a coin flip among them
        0  vocabulary  the note does not hold the question's words, so no word-matching ranking can find it
        0  ranking     the note has the words and no tie is in the way, and it still ranks below the cut: this one is the retriever
 
   a ranking can decide 4 of the 99 questions (0.04). The other 95 measure your notes, not your retriever.
   distinct    8 of 290 documents say something the others do not (grouped at 0.80 word overlap)
   40 of them are exact copies of another document.
+  (12 counting question(s) are answered by arithmetic and 3 have no note in the corpus; neither is a ranking result.)
+
+  99 scored questions: one question is 1.0% of the score, so a single flipped question is not a verdict and the gate's paired test needs five one-way flips before it fails anything.
+
+  what to do
+    - 290 documents, and 8 distinct ones: the largest groups are 40, 40, 35 documents that say the same thing. That is why the score is low, and deleting exact copies will not move it: the notes that remain still say the same thing.
+    - Consolidate: keep one note per group and merge in whatever the others add, or accept that this corpus has very little to retrieve and will not be gated usefully. `trueline duplicates --folder PATH` lists the groups.
+    - A gate is not what this corpus needs yet. Write the notes down as distinct notes first, then run this again.
 ```
 
 Two numbers do the work. **Findability** asks whether the index can find a note from the note's
@@ -143,15 +153,17 @@ sentence for this corpus. And the last line of the numbers is the one that decid
 290 notes holding 8 distinct documents is not a corpus to dedupe, it is a corpus to consolidate,
 because deleting the copies leaves the same eight things written 250 times. `trueline duplicates
 --folder notes` prints the groups, exact copies first and then near-duplicates with paths, so
-the work is mechanical. It lists; it never deletes. `check` ends with what to do about the cause it found, and with one
-thing the old message missed: a baseline recorded on a weak corpus is still worth having as a
-ratchet. It catches a change that breaks one of the few questions that pass, while you do the
-fixing.
+the work is mechanical. It lists; it never deletes.
 
-It also says what a small question set can and cannot tell you, with your own arithmetic: below
-forty scored questions one question is worth more than 2.5% of the score, which can show that
-search is broadly broken and cannot show that a small change regressed. The reasoning, the
-thresholds and what this cannot do are in [docs/first-look.md](docs/first-look.md).
+`check` ends with what to do about the cause it found, and on a corpus that is weak but not
+hopeless it adds the thing the old message missed: a baseline recorded now is still worth having
+as a ratchet, because it catches a change that breaks one of the few questions that pass while
+you do the fixing.
+
+The scored-question line in the block is the other thing worth reading before trusting any of
+this: it says what a question set that size can and cannot tell you, with your own arithmetic
+rather than a fixed warning. The reasoning, the thresholds and what this cannot do are in
+[docs/first-look.md](docs/first-look.md).
 
 ## Put it in your CI in three steps
 
