@@ -686,11 +686,21 @@ def basis_record(rec: dict, source: dict | None = None) -> dict:
                                        "inputs": ["quality", "review_minutes"],
                                        "why": review_q.get("why") or "review minutes were not measured"}
 
+    # Which of the ratios are counted, in one line near the top: a reader deciding whether to
+    # trust the page should not have to walk every ratio to find out that the leading one is an
+    # estimate and the counted ones are the axes that turned out not to discriminate.
+    counted = sorted(k for k, v in ratios.items() if v.get("provenance") == COUNTED)
+    estimated = sorted(k for k, v in ratios.items() if v.get("provenance") == ESTIMATED)
+    missing = sorted(k for k, v in ratios.items() if v.get("provenance") == NOT_MEASURED)
+
     return {
         "format": BASIS_FORMAT,
         "run": run.get("command") or run.get("record"),
         "run_at": (run.get("recorded_at") or run.get("priced_on") or "")[:19],
         "priced_on": run.get("priced_on"),
+        "ratios_counted": counted,
+        "ratios_estimated": estimated,
+        "ratios_not_measured": missing,
         "price_table": {"rows": rows},
         "quantities": quantities,
         "quality": quality_out,

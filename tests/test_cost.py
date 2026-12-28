@@ -675,6 +675,24 @@ class BasisSchemaTest(unittest.TestCase):
         self.assertEqual(rec["ratios"]["per_dollar"]["provenance"], "not_measured")
         self.assert_holds(rec)
 
+    def test_the_record_says_which_ratios_are_counted_in_one_line(self) -> None:
+        rec = self.emit(FIXTURE, runner="github-actions/linux-2-core", billed_minutes=1,
+                        review_minutes=9)
+        # this fixture ran before the price rows were read, so both sides are estimates
+        self.assertEqual(rec["ratios_counted"], [])
+        self.assertEqual(rec["ratios_estimated"], ["per_dollar", "per_review_minute"])
+        # and on a run the rows could have priced, only the review axis is an estimate
+        dated = load_fixture()
+        dated["created"] = "2027-01-05T09:00:00"
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        json.dump(dated, tmp)
+        tmp.close()
+        self.addCleanup(Path(tmp.name).unlink)
+        rec = self.emit(tmp.name, runner="github-actions/linux-2-core", billed_minutes=1,
+                        review_minutes=9)
+        self.assertEqual(rec["ratios_counted"], ["per_dollar"])
+        self.assertEqual(rec["ratios_estimated"], ["per_review_minute"])
+
     def test_the_quality_is_a_count_with_its_denominator(self) -> None:
         rec = self.emit(FIXTURE, runner="github-actions/linux-2-core", billed_minutes=1)
         self.assertEqual(rec["quality"]["value"], 7)

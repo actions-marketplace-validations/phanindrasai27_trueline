@@ -103,6 +103,20 @@ trace outside it. Review minutes are neither, which is why they are not marked c
 who saw a counted twelve would believe the twelve was measured, and nothing measured it. The
 vocabulary has a word for exactly this case and it is `estimated`.
 
+So the ratio that leads is the one axis where a human is the instrument, and that is exactly why
+it leads: the axis that cannot be automated is the one that decides, and the rung's job is to make
+that visible rather than bury it under a dollar figure that measures GitHub's rounding. The
+record says which of its ratios are counted and which are not in three keys near the top,
+`ratios_counted`, `ratios_estimated` and `ratios_not_measured`, so a reader deciding whether to
+trust the page sees it in one glance.
+
+Which makes this rung's honest headline a strange sentence: **its leading number is an estimate,
+and the counted numbers it carries are the ones that turned out not to discriminate.** The dollars
+axis is counted when a price row could have priced the run and the table holds the runner, and it
+is estimated or not measured otherwise; the review axis is always a person's report and therefore
+always estimated, because a person's time is a fact about what somebody typed rather than about how
+long anything took.
+
 That last case is the common one, and it is deliberate. A rung whose honest centre is a
 number only a human can supply is more useful than one that multiplies a count by a price and
 calls the product a measurement.
