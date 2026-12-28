@@ -405,6 +405,7 @@ class TheRecordNamesTheRunTest(unittest.TestCase):
 
     def test_the_json_and_the_text_are_the_same_record(self) -> None:
         r = run(TRUELINE + ["cost", "--record", str(self.tmp / "init.json"), "--json",
+                            "--format", "trueline",
                             "--priced-on", "2026-12-28", "--runner",
                             "github-actions/linux-2-core"], ROOT)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -562,6 +563,112 @@ class PricedOnTest(unittest.TestCase):
         self.assertEqual(dollars["provenance"], cost.COUNTED)
         self.assertFalse(dollars["stale"])
         self.assertFalse(out["estimated"])
+
+
+class BasisSchemaTest(unittest.TestCase):
+    """The emitted record is basis's cost schema, and the four rules its guard checks hold.
+
+    basis is the family's format standard, so the emitter conforms rather than asking a reader
+    to translate. The assertions below are the guard's rules written out on this side: a
+    counted quantity that names nothing, a dollar figure its own quantities do not produce, or
+    a ratio that does not name its inputs all fail here without basis being installed.
+    """
+
+    def emit(self, path, **kw) -> dict:
+        kw.setdefault("prices", cost.load_prices())
+        priced = cost.costed(path, **kw)
+        rec = cost.read_record(path)
+        return cost.basis_record(priced, source={
+            "record": str(path), "wall_ms": rec.get("wall_ms"),
+            "metered_calls": rec.get("metered_calls")})
+
+    def assert_holds(self, record: dict) -> None:
+        from datetime import date as _d
+        rows = record["price_table"]["rows"]
+        _d.fromisoformat(record["priced_on"])
+        for row in rows:
+            self.assertTrue(row["sku"])
+            self.assertTrue(str(row["source"]).strip())
+            self.assertIsInstance(row["usd"], (int, float))
+            _d.fromisoformat(row["checked_on"])
+        by_sku = {r["sku"]: r for r in rows}
+        computed, state = 0.0, "counted"
+        for name, q in record["quantities"].items():
+            if name == "dollars":
+                continue
+            if q["provenance"] == "not_measured":
+                self.assertTrue(str(q.get("why") or "").strip(), f"{name} has no why")
+                if q.get("sku"):
+                    state = "not_measured"
+                continue
+            if q["provenance"] == "estimated":
+                state = "estimated"
+            else:
+                # only a counted quantity has to name its evidence: that is the guard's rule
+                self.assertIn(q.get("about"), ("run", "world"),
+                              f"{name} does not say what it is about")
+                found = cost._dig(record, q["in_record"])
+                self.assertEqual(found, q["value"],
+                                 f"{name} traces to {q['in_record']} which holds {found!r}")
+            if q.get("sku") in by_sku:
+                row = by_sku[q["sku"]]
+                computed += float(q["value"]) / float(row.get("per") or 1) * float(row["usd"])
+        dollars = record["quantities"]["dollars"]
+        self.assertIn(dollars["provenance"], ("counted", "estimated", "not_measured"))
+        if dollars["provenance"] == "not_measured":
+            self.assertIsNone(dollars["value"])
+            self.assertTrue(str(dollars.get("why") or "").strip())
+        else:
+            self.assertAlmostEqual(dollars["value"], computed, places=4)
+            # the guard's rule, not a stricter one: counted needs a counted computation, and an
+            # estimate needs a computation to estimate (a row read after the run makes this case)
+            if dollars["provenance"] == "counted":
+                self.assertEqual(state, "counted")
+            else:
+                self.assertNotEqual(state, "not_measured")
+        for name, ratio in record["ratios"].items():
+            self.assertTrue(ratio.get("inputs"), f"{name} names no inputs")
+            if ratio["provenance"] == "counted":
+                for side in ratio["inputs"]:
+                    prov = (record["quality"]["provenance"] if side == "quality"
+                            else record["quantities"][side]["provenance"])
+                    self.assertEqual(prov, "counted", f"{name} is counted over a {prov} {side}")
+        if dollars["value"]:
+            expected = record["quality"]["value"] / dollars["value"]
+            self.assertAlmostEqual(record["ratios"]["per_dollar"]["value"], expected, places=2)
+
+    def test_the_emitted_record_holds_every_rule(self) -> None:
+        rec = self.emit(FIXTURE, runner="github-actions/linux-2-core", billed_minutes=1)
+        self.assertEqual(rec["format"], cost.BASIS_FORMAT)
+        self.assert_holds(rec)
+
+    def test_the_published_number_does_not_move(self) -> None:
+        rec = self.emit(FIXTURE, runner="github-actions/linux-2-core", billed_minutes=1,
+                        review_minutes=12)
+        # 7 questions passing over one billed minute at $0.006, the fixture's own numbers
+        self.assertEqual(rec["ratios"]["per_dollar"]["value"], 1166.6667)
+        self.assertEqual(rec["ratios"]["per_review_minute"]["value"], 0.5833)
+        self.assert_holds(rec)
+
+    def test_an_estimated_review_minute_carries_its_reason_and_its_state(self) -> None:
+        rec = self.emit(FIXTURE, runner="github-actions/linux-2-core", billed_minutes=1,
+                        estimate_review_minutes=12, estimate_because="read last month")
+        self.assertEqual(rec["quantities"]["review_minutes"]["provenance"], "estimated")
+        self.assertEqual(rec["ratios"]["per_review_minute"]["provenance"], "estimated")
+        self.assert_holds(rec)
+
+    def test_a_record_with_no_wall_time_is_not_measured_not_zero(self) -> None:
+        rec = self.emit(FIXTURE, runner="github-actions/linux-2-core")
+        self.assertEqual(rec["quantities"]["dollars"]["provenance"], "not_measured")
+        self.assertEqual(rec["ratios"]["per_dollar"]["provenance"], "not_measured")
+        self.assert_holds(rec)
+
+    def test_the_old_schema_is_still_emitted_on_request(self) -> None:
+        r = run(TRUELINE + ["cost", "--record", str(FIXTURE), "--json", "--format", "trueline"], ROOT)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rec = json.loads(r.stdout)
+        self.assertEqual(rec["format"], cost.FORMAT)
+        self.assertIn("per_unit", rec)
 
 
 if __name__ == "__main__":

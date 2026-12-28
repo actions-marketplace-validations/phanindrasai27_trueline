@@ -560,8 +560,18 @@ def cmd_cost(a) -> int:
         out = cost.compare(record, a.against, **kw)
         text = cost.render_comparison(out)
     else:
-        out = cost.costed(record, **kw)
-        text = cost.render(out)
+        priced = cost.costed(record, **kw)
+        text = cost.render(priced)
+        out = priced
+        if a.format == "basis":
+            src = cost.read_record(record)
+            out = cost.basis_record(priced, source={
+                "record": str(record), "kind": cost.kind_of(src),
+                "created": src.get("created"), "recorded_at": src.get("recorded_at"),
+                "wall_ms": src.get("wall_ms"), "metered_calls": src.get("metered_calls"),
+                "model_calls": src.get("model_calls"), "sampled": src.get("sampled"),
+                "digest": src.get("digest"), "dev_questions": src.get("dev_questions"),
+            })
     if a.write:
         Path(a.write).write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
         print(f"  record  {a.write}", file=sys.stderr if a.json else sys.stdout)
@@ -732,6 +742,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="the day the prices apply (default: today)")
     p.add_argument("--stale-after", type=int, default=cost.STALE_AFTER,
                    help="days a price row stays current before dollars become an estimate")
+    p.add_argument("--format", default="basis", choices=("basis", "trueline"),
+                   help="the JSON schema: basis's cost record (default, the family's format "
+                        "standard) or trueline's own trueline-cost/1, which the numbers on this "
+                        "page were computed with and which stays readable")
     p.add_argument("--write", default=None, metavar="PATH", help="write the record as JSON")
     p.add_argument("--json", action="store_true")
     _also_after_the_verb(p)
