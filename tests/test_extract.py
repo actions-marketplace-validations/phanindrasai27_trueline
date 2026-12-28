@@ -123,6 +123,38 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(summary["skipped"], {})
         self.assertEqual(errors.getvalue(), "")
 
+    def test_html_export_fixture_is_indexed_with_expected_text(self) -> None:
+        import json
+
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            summary = ingest(ROOT / "fixtures" / "html", self.dir / "out")
+
+        self.assertEqual(summary["documents"], 1)
+        self.assertEqual(summary["skipped"], {})
+        self.assertEqual(errors.getvalue(), "")
+
+        rows = [
+            json.loads(line)
+            for line in Path(summary["out"]).read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        self.assertEqual(len(rows), 1)
+        doc = rows[0]
+        self.assertEqual(doc["path"], "runbook-export.html")
+        self.assertEqual(doc["title"], "runbook-export")
+        self.assertIsNone(doc["date"])
+        self.assertEqual(doc["date_confidence"], "unknown")
+        self.assertEqual(
+            doc["text"],
+            "Harbor Cache Runbook\n  \n\n  \n  \n  \nHarbor Cache Runbook\n  \n"
+            "Primary & replica nodes expire keys after 900 seconds.\n  \n    \n"
+            "Verify replica lag stays below 5 seconds.\n    \n"
+            "Flush warm keys only during maintenance — never at peak.",
+        )
+        for dropped in ("ignored-script-payload", "font-family", "JavaScript is disabled"):
+            self.assertNotIn(dropped, doc["text"])
+
 
 if __name__ == "__main__":
     unittest.main()
