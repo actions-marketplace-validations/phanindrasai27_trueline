@@ -1,0 +1,57 @@
+{
+  "format": "trueline-prices/1",
+  "checked_on": "2026-12-28",
+  "note": "One row per thing a run can consume. Every row carries the page it was read from, the day it was read, and the observation that would make it wrong: a price with no date is a guess, and a price that cannot be checked is a guess wearing a currency symbol. `trueline cost --prices PATH` reads a table of your own.",
+  "rows": [
+    {
+      "sku": "github-actions/linux-2-core",
+      "unit": "minute",
+      "usd": 0.006,
+      "rounding": "up",
+      "applies_to": "a standard GitHub-hosted Linux x64 runner with 2 cores, in a private repository",
+      "source": "https://docs.github.com/en/billing/reference/actions-minute-multipliers",
+      "checked_on": "2026-12-28",
+      "falsifier": "fetch the source and read the row for actions_linux: if the per-minute rate is not $0.006, this row is wrong"
+    },
+    {
+      "sku": "github-actions/linux-1-core",
+      "unit": "minute",
+      "usd": 0.002,
+      "rounding": "up",
+      "applies_to": "a standard GitHub-hosted Linux x64 runner with 1 core, in a private repository",
+      "source": "https://docs.github.com/en/billing/reference/actions-minute-multipliers",
+      "checked_on": "2026-12-28",
+      "falsifier": "fetch the source and read the row for actions_linux_slim: if the per-minute rate is not $0.002, this row is wrong"
+    },
+    {
+      "sku": "github-actions/linux-2-core-arm64",
+      "unit": "minute",
+      "usd": 0.005,
+      "rounding": "up",
+      "applies_to": "a standard GitHub-hosted Linux arm64 runner with 2 cores, in a private repository",
+      "source": "https://docs.github.com/en/billing/reference/actions-minute-multipliers",
+      "checked_on": "2026-12-28",
+      "falsifier": "fetch the source and read the row for actions_linux_arm: if the per-minute rate is not $0.005, this row is wrong"
+    },
+    {
+      "sku": "github-actions/public-repository",
+      "unit": "minute",
+      "usd": 0.0,
+      "rounding": "up",
+      "applies_to": "standard GitHub-hosted runners in a public repository: free, and they do not draw on included compute usage",
+      "source": "https://docs.github.com/en/billing/managing-billing-for-your-products/managing-billing-for-github-actions/about-billing-for-github-actions",
+      "checked_on": "2026-12-28",
+      "falsifier": "fetch the source: if standard runners in public repositories are no longer listed as free, this row is wrong"
+    },
+    {
+      "sku": "local",
+      "unit": "minute",
+      "usd": 0.0,
+      "rounding": "exact",
+      "applies_to": "a machine you already own or already rent by the month: no service is metered per run, so the metered cost of a run is zero, which is not the same as the machine being free",
+      "source": "this repository: the fast path calls no metered service (docs/architecture.md)",
+      "checked_on": "2026-12-28",
+      "falsifier": "a per-run charge appears on a bill for this machine, or the fast path starts calling a metered endpoint"
+    }
+  ]
+}

@@ -53,4 +53,6 @@ Changelog = "https://github.com/phanindrasai27/trueline/blob/main/CHANGELOG.md"
 packages = ["trueline_gate"]
 
 [tool.setuptools.package-data]
-trueline_gate = ["py.typed"]
+# prices.json ships with the package: a cost record is only re-checkable if the table it
+# was priced with travels with the tool that priced it
+trueline_gate = ["py.typed", "prices.json"]

@@ -52,7 +52,9 @@ a runner, and a verdict you can audit down to the individual question. It runs o
 dependency-free install in under a second on a small corpus.
 
 Costs: the questions are mechanical, the causes are a fixed vocabulary, and nothing here
-judges whether an answer reads well. That last one is a separate verb (`trueline answers`)
+judges whether an answer reads well. The "no per-run cost" half of that now has a number
+beside it rather than an assurance: `trueline cost` prices a recorded run, says which of its
+inputs are counted and which are not, and [docs/cost.md](cost.md) is the argument. That last one is a separate verb (`trueline answers`)
 which is opt-in, off the gate's path, and the only place a model is allowed to appear.
 
 ## Where the boundary is enforced

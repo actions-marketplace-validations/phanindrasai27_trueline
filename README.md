@@ -261,6 +261,7 @@ $ trueline duplicates --folder notes    # which documents are the same document
 $ trueline init --folder notes          # build the question set, store a baseline
 $ trueline gate --folder notes          # compare, name the cause, exit 1 on a regression
 $ trueline run --folder notes           # every arm this machine can run, one verdict
+$ trueline cost                         # what the recorded run cost, and what that bought
 ```
 
 The fourth verb is `explain`. When a question breaks, the gate prints its id, and
@@ -398,6 +399,81 @@ Without a model it reports three numbers from the retrieved context: how many qu
 ```
 
 `--judge` adds a model grading each answer against its context. It asks the endpoint at `TRUELINE_LLM_URL` whether a model answers there, defaulting to a local server; if none does, it refuses and names the variable in the error. That refusal is the point: the no-key promise belongs to the gate, and nothing in `init`, `run`, `gate` or `explain` can reach a model.
+
+## What a run cost, and what that quality bought
+
+`gate` says how good a run was. It says nothing about what that quality cost, so a reader
+cannot tell a cheap improvement from an expensive one, and cannot ask whether a cheaper arm
+would have done the same job. `trueline cost` prices a run that already happened: it reads a
+record, computes nothing about your corpus, and runs no retrieval at all.
+
+```console
+$ trueline --state .trueline-demo cost --runner github-actions/linux-2-core
+trueline cost  .trueline-demo/baseline.json  (baseline record)
+  run      trueline --state .trueline-demo init --folder demo/corpus-v1 --force
+           61 documents, corpus digest 61b4aec97a42, 46 dev questions, k=5, arm C, bm25, recorded 2026-12-28T13:15
+           Linux-7.3.4-x86_64-with-glibc2.35, python 3.10.12, 1 cpus
+
+  cost
+    tokens                   0  counted      the record names 0 metered model calls
+    dollars            $0.0060  counted      1 billed minute(s) at $0.006/minute, row github-actions/linux-2-core, price read 2026-12-28
+    scoring              3.3 ms  counted      median 0.032 ms per question
+    wall               203.0 ms  counted      the whole command
+    review                   -  not measured no run record can know the minutes a person spent reading the verdict. Pass --review-minutes N to record them, or --estimate-review-minutes N --estimate-because "..." to mark an estimate as one
+
+  quality
+    recall@5              0.93  counted      25 of 27 scored questions pass; the record's own baseline: arms.C, over the 27 of 46 dev questions that are ranked; the rest are counting questions, answered by arithmetic
+
+  per unit
+    questions passing per dollar            4166.6667 questions/USD    counted       (not informative)
+                                           the metered cost of this run is $0.006000, under a cent: a per-dollar ratio here is arithmetic on a denominator smaller than the smallest bill, not a result
+    dollars per question                       0.0002 USD/question     counted     
+    questions passing per second of scoring  7478.3129 questions/s      counted     
+    seconds of scoring per question            0.0001 s/question       counted     
+    questions passing per review minute             -                  not measured
+                                           no run record can know the minutes a person spent reading the verdict. Pass --review-minutes N to record them, or --estimate-review-minutes N --estimate-because "..." to mark an estimate as one
+
+  cannot see
+    - the price of the machine you already own: a local run is priced at zero metered dollars because no service is metered, not because the machine is free
+    - what it cost to write the corpus, or to run the pipeline that produced it
+    - the cost of a wrong verdict: a gate that passes a regression costs more than any number in this record, and nothing here prices it
+    - any quantity this record did not capture; those are listed in `not_measured` rather than estimated
+    - prices after the day the row was checked; a stale row turns dollars into an estimate
+
+  falsifier  re-run the command in run.command on this corpus with this baseline, price the same seconds with the same row, and read the same grader: if the recall, the seconds or the price differ, this record is wrong
+```
+
+Four quantities, and each one says how it is known. Tokens, dollars and latency are
+**counted**: the record names the metered calls it made, the billed minutes come from a price
+row with the day it was read, and the seconds are this machine's. Review minutes are **not
+measured** unless a person records them with `--review-minutes`, because no run can know how
+long someone spent reading a verdict. A quantity nobody captured is printed as not measured
+rather than as a zero, and it is named in `not_measured` instead of being dropped.
+
+The quality is read from the grader the record already ran, never recomputed, so the record
+cannot disagree with the gate that produced it. A ratio is counted only when every input
+under it is counted, and a per-dollar ratio whose denominator is under a cent is printed with
+`informative: false` and the reason: a four-figure number of questions per dollar is
+arithmetic on a bill nobody can pay, not a result. On a keyless gate the cost that actually scales is the minute
+a person spends when it fails, which is why that number has a field of its own.
+
+Two records over the same questions answer the rung's real question:
+
+```bash
+trueline cost --record a.json --against b.json     # cost delta, quality delta, and the flips
+```
+
+The comparison names the questions that changed state, by id, in both directions, and runs
+the gate's own paired test over them, so "11 times slower for three more questions" comes
+with the three questions attached. Two records that did not measure the same question set
+are refused: different questions are different measurements.
+
+Prices come from outside the repository and go stale, so `trueline_gate/prices.json` carries
+a row per thing a run can consume, each with the page it was read from, the day it was read,
+and the observation that would make it wrong. A row older than 90 days turns dollars into an
+estimate and names itself. A runner the table does not hold is not priced at all, because a
+guessed price is the same sin as a guessed effect size. `--prices PATH` reads a table of your
+own. The full argument, including what this cannot see, is [docs/cost.md](docs/cost.md).
 
 ## Gate your own retriever
 
