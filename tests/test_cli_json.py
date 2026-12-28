@@ -54,6 +54,18 @@ class EveryVerbSpeaksJson(unittest.TestCase):
         self.assertIn("verdict", payload)
         self.assertIsInstance(payload["prescription"], list)
 
+    def test_gate_prints_the_dev_question_denominator(self):
+        # A gate's regressed count means nothing without the denominator it is a count of: six of
+        # forty-six is a regression, six of six is a broken corpus. The denominator is the number
+        # the baseline calls dev, so it is compared with init's own count rather than with a
+        # number written here.
+        init = json.loads(run_cli("init", "--folder", str(self.notes), "--json",
+                                  state=self.state).stdout)
+        result = run_cli("gate", "--folder", str(self.notes), "--json", state=self.state)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["dev_questions"], init["dev"])
+        self.assertLessEqual(len(payload["regressed"]), payload["dev_questions"])
+
     def test_explain_prints_one_object_with_the_cause_and_the_fix(self):
         run_cli("init", "--folder", str(self.notes), state=self.state)
         first = (self.state / "questions.jsonl").read_text(encoding="utf-8").splitlines()[0]

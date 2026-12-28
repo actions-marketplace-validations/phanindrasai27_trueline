@@ -164,6 +164,7 @@ def cmd_gate(a) -> int:
         print(json.dumps({"unmatched_excludes": snap["summary"].get("unmatched_excludes", []),
                           "failed": g["failed"], "deltas": g["deltas"],
                           "regressed": [d["id"] for d in g["diagnoses"]],
+                          "dev_questions": len(g["dev"]),
                           "causes": {k: len(v) for k, v in g["causes"].items()},
                           "paired": g["paired"], "alpha": g["alpha"], "latency": g["latency"],
                           "retriever": g.get("retriever"),
