@@ -5,6 +5,42 @@ Xeon 8375C, 2 GB RAM, Python 3.10), on a corpus the repository can rebuild: the 
 from `demo/make_demo.py`, 4,000 and 50,000 documents from `tools/make_wide.py`, or the
 fixtures. A figure whose corpus is not one of those does not belong here.
 
+## 0.6.0, 28 December 2026
+
+### `trueline check`: the first ten minutes, before a baseline
+
+The case: a reader arrives with search that is bad, runs `init`, and gets a baseline that
+scores 0.04. `gate` can then only say it can catch a fall from a pass, and "fix retrieval
+first" is the wrong advice for most corpora that produce a bad number.
+
+`check` measures the folder before any baseline, with two numbers and one partition.
+**Findability**: can the index find a note from its own title and first words, with no
+questions and no labels. **Recall**: what a gate would record, on questions built from the
+reader's own notes. And every miss sorted into exactly one of three causes, because they want
+opposite work: a tie (dedupe), a vocabulary gap (a dense arm, or rewrite the notes), or the
+ranking (chunk, or pass your own retriever). Only the last is the retriever's fault.
+
+Measured on `tools/make_vault.py`, 290 notes from an export that was imported twice:
+findability 1.00, recall@5 0.04, and 95 of 95 misses are ties. The advice is dedupe, not tune
+BM25. On FastAPI's documentation: 1.00, 0.93, one tie. The definitions are the ones
+`tools/ceiling.py` and `tools/question_margin.py` already used, moved into the package so a
+reader who has not cloned the repository can run them; the argument for the shape is in
+`docs/first-look.md`.
+
+`check` also says what a small question set can and cannot tell you, with the reader's own
+arithmetic, and it never writes a baseline.
+
+### The two messages that pointed at nothing
+
+`init` now points at `check` when the baseline it just built scores below 0.6, and the gate's
+headroom warning names `check` instead of ending with "fix retrieval first".
+
+### `tools/make_vault.py`
+
+The corpus behind those numbers, reproducible: 250 dated standups sharing eight tag words, and
+ten notes copied four times each. The acceptance run builds it so the README's command runs as
+written.
+
 ## 0.5.0, 27 December 2026
 
 Adopting this on a repository that is not this one, and the five things that stopped us.

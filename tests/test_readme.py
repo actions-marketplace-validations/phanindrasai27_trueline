@@ -31,7 +31,8 @@ class ReadmeStructureTest(unittest.TestCase):
         # what happens when it fails before any explanation of how it works
         self.assertEqual(headings[0], "## What it solves, and what it needs from you")
         self.assertEqual(headings[1], "## What it prints when a change regresses retrieval")
-        self.assertEqual(headings[2], "## Put it in your CI in three steps")
+        self.assertEqual(headings[2], "## The first ten minutes: measure before you gate")
+        self.assertEqual(headings[3], "## Put it in your CI in three steps")
         self.assertIn("## Why a percentage threshold is not enough", headings)
         self.assertEqual(headings[-1], "## What this is not")
 
