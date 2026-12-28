@@ -1,4 +1,4 @@
-"""The whole command surface: five verbs. Four decide a verdict and one looks at answers.
+"""The whole command surface: five verbs decide something. A sixth, `cost`, decides nothing.
 
     trueline init --folder PATH      build the questions, seal a split, store a baseline
     trueline run  --folder PATH      the arms, the verdict, the prescription
@@ -6,6 +6,10 @@
     trueline check --folder PATH     before any baseline: is a low score retrieval or notes
     trueline duplicates --folder PATH  which documents are the same document
     trueline explain ID              which mechanism made one question fail
+
+and one that decides nothing, for the cost side of a run that already happened:
+
+    trueline cost                    what a recorded run cost, and the quality it bought
 """
 from __future__ import annotations
 
@@ -15,9 +19,11 @@ import json
 import math
 import os
 import sys
+import time
+from datetime import date
 from pathlib import Path
 
-from . import __version__, config, dense, regress, retrievers, similar, triage
+from . import __version__, config, cost, dense, regress, retrievers, similar, triage
 
 # Exit codes are a contract the action and any wrapper depends on:
 #   0  passed
@@ -28,6 +34,11 @@ PASS, REGRESSED, MISUSE = 0, 1, 2
 
 def _pct(v: float | None) -> str:
     return "  -  " if v is None else f"{v:.2f}"
+
+
+def _command(a) -> str:
+    """The command as the reader typed it, so a record can name the run it priced."""
+    return "trueline " + " ".join(getattr(a, "argv", []) or [])
 
 
 def _fill_defaults(a) -> None:
@@ -56,11 +67,13 @@ def cmd_init(a) -> int:
     _need_folder(a)
     retriever = retrievers.load(a.retriever) if getattr(a, "retriever", None) else None
     res = regress.init(a.folder, limit=a.questions, state=Path(a.state), force=a.force,
-                       full=bool(a.full),
+                       full=bool(a.full), command=_command(a),
                        retriever=retriever, retriever_name=a.retriever or "bm25", exclude=a.exclude)
     b, qs = res["baseline"], res["questions"]
     if a.json:
         print(json.dumps({
+            "command": _command(a), "exit": 0, "wall_ms": b.get("wall_ms"),
+            "metered_calls": 0,
             "documents": b["docs"], "questions": b["questions"], "k": b["k"],
             "dev": len(b["dev"]), "sealed": len(b["sealed"]),
             "split_digest": b["split_digest"], "digest": b["digest"],
@@ -96,6 +109,8 @@ def cmd_run(a) -> int:
     snap, base = r["snap"], r["baseline"]
     if a.json:
         print(json.dumps({
+            "command": _command(a), "exit": 0, "wall_ms": r.get("wall_ms"),
+            "metered_calls": 0,
             "documents": len(snap["docs"]), "dev": len(r["dev"]), "k": a.k,
             "baseline": {"created": base["created"], "documents": base["docs"],
                          "digest": base["digest"], "sealed": len(base["sealed"])},
@@ -161,7 +176,15 @@ def cmd_gate(a) -> int:
         print(f"  report  {written}", file=sys.stderr if a.json else sys.stdout)
 
     if a.json:
-        print(json.dumps({"unmatched_excludes": snap["summary"].get("unmatched_excludes", []),
+        print(json.dumps({"command": _command(a),
+                          "exit": 1 if g["failed"] else 0, "wall_ms": g.get("wall_ms"),
+                          "metered_calls": 0, "k": a.k,
+                          "passed": {arm: s.get("passed") for arm, s in g["now"].items()
+                                     if s.get("n")},
+                          "scored": {arm: s.get("n") for arm, s in g["now"].items()
+                                     if s.get("n")},
+                          "corpus": {"digest": snap["digest"], "documents": len(snap["docs"])},
+                          "unmatched_excludes": snap["summary"].get("unmatched_excludes", []),
                           "failed": g["failed"], "deltas": g["deltas"],
                           "regressed": [d["id"] for d in g["diagnoses"]],
                           "dev_questions": len(g["dev"]),
@@ -516,6 +539,29 @@ def cmd_explain(a) -> int:
 
 
 
+def cmd_cost(a) -> int:
+    """What a recorded run cost, and the quality that bought. Prices a run, runs nothing."""
+    prices = cost.load_prices(a.prices)
+    record = a.record or str(Path(a.state) / "baseline.json")
+    kw = dict(prices=prices, arm=a.arm, runner=a.runner, billed_minutes=a.billed_minutes,
+              review_minutes=a.review_minutes,
+              estimate_review_minutes=a.estimate_review_minutes,
+              estimate_because=a.estimate_because,
+              priced_on=date.fromisoformat(a.priced_on) if a.priced_on else None,
+              stale_after=a.stale_after)
+    if a.against:
+        out = cost.compare(record, a.against, **kw)
+        text = cost.render_comparison(out)
+    else:
+        out = cost.costed(record, **kw)
+        text = cost.render(out)
+    if a.write:
+        Path(a.write).write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+        print(f"  record  {a.write}", file=sys.stderr if a.json else sys.stdout)
+    print(json.dumps(out, indent=2) if a.json else text)
+    return 0
+
+
 def _also_after_the_verb(p) -> None:
     """Accept --state and --config on either side of the verb.
 
@@ -653,8 +699,40 @@ def main(argv: list[str] | None = None) -> int:
     _also_after_the_verb(p)
     p.set_defaults(fn=cmd_explain)
 
+    p = sub.add_parser("cost", help="what a recorded run cost, and the quality it bought: "
+                                    "prices a run that already happened, and runs nothing")
+    p.add_argument("--record", default=None, metavar="PATH",
+                   help="a saved `trueline init|run|gate --json` output, or a baseline.json "
+                        "(default: <state>/baseline.json)")
+    p.add_argument("--against", default=None, metavar="PATH",
+                   help="a second record over the same questions, to compare cost and quality")
+    p.add_argument("--prices", default=None, metavar="PATH",
+                   help="a price table of your own (default: the dated table this package ships)")
+    p.add_argument("--runner", default="local",
+                   help="the price row for the machine: local, github-actions/linux-2-core, "
+                        "github-actions/public-repository, ...")
+    p.add_argument("--arm", default="C", help="which arm's quality to read (default C, bm25)")
+    p.add_argument("--billed-minutes", type=int, default=None,
+                   help="the minutes the bill shows, when the bill is what you are recording")
+    p.add_argument("--review-minutes", type=float, default=None,
+                   help="minutes a person spent reading this run's verdict: counted, because "
+                        "someone recorded them")
+    p.add_argument("--estimate-review-minutes", type=float, default=None,
+                   help="an estimate of those minutes: marked estimated, and needs a reason")
+    p.add_argument("--estimate-because", default=None,
+                   help="why the review minutes are an estimate")
+    p.add_argument("--priced-on", default=None, metavar="YYYY-MM-DD",
+                   help="the day the prices apply (default: today)")
+    p.add_argument("--stale-after", type=int, default=cost.STALE_AFTER,
+                   help="days a price row stays current before dollars become an estimate")
+    p.add_argument("--write", default=None, metavar="PATH", help="write the record as JSON")
+    p.add_argument("--json", action="store_true")
+    _also_after_the_verb(p)
+    p.set_defaults(fn=cmd_cost)
+
     ap.add_argument("--version", action="version", version=f"trueline {__version__}")
     a = ap.parse_args(argv)
+    a.argv = list(sys.argv[1:]) if argv is None else list(argv)
     try:
         config.apply(a, config.load(Path(a.state), a.config))
         _fill_defaults(a)

@@ -336,7 +336,9 @@ def default_questions(docs: int) -> int:
 
 
 def init(folder: str, limit: int = 0, state: Path = STATE, force: bool = False,
-         full: bool = False, retriever=None, retriever_name: str = "bm25", exclude=()) -> dict:
+         full: bool = False, retriever=None, retriever_name: str = "bm25", exclude=(),
+         command: str | None = None) -> dict:
+    started = time.perf_counter()
     if full and not dense.available():
         raise SystemExit("--full needs an embedding backend: `pip install .[dense]`. Without one "
                          "the baseline would record a backend it never ran.")
@@ -365,6 +367,17 @@ def init(folder: str, limit: int = 0, state: Path = STATE, force: bool = False,
             scored[arm] = score(corpus, dev_qs, arm, K, index)
     baseline = {
         "created": datetime.now().isoformat(timespec="seconds"),
+        # the command as the caller typed it: a record that names its run can be re-run by
+        # the next reader, which is the difference between a cost and a claim about a cost
+        "command": command,
+        # the cost side of the record: what this run took, so `trueline cost` can price it
+        # without guessing. Wall time is a property of this machine as much as of the code,
+        # which is why `trueline cost` names the machine beside the number.
+        "wall_ms": round((time.perf_counter() - started) * 1000, 1),
+        # No arm in a gate, run or init record contacts a metered endpoint: BM25 scoring,
+        # local embeddings and the extractive answerer all run on this machine. Recorded as
+        # a counted zero rather than left absent, because absent would read as unknown.
+        "metered_calls": 0,
         "exclude": sorted(set(exclude)),
         "folder": snap["folder"], "digest": snap["digest"], "docs": len(snap["docs"]),
         # a note with no date of its own never answers a recency question; recorded so a
@@ -418,6 +431,7 @@ MORE_NOTES = ("For cross-note questions, state a subject in one note and discuss
 
 
 def run(folder: str, state: Path = STATE, k: int = K, full: bool = False, exclude=()) -> dict:
+    started = time.perf_counter()
     questions, baseline = load_questions(state), load_baseline(state)
     snap = snapshot(folder, state, exclude=exclude)
     corpus = Corpus(snap["dir"])
@@ -429,7 +443,8 @@ def run(folder: str, state: Path = STATE, k: int = K, full: bool = False, exclud
         except ImportError:
             continue
     fast = results["C"]
-    return {"snap": snap, "questions": questions, "dev": dev_qs, "baseline": baseline,
+    return {"wall_ms": round((time.perf_counter() - started) * 1000, 1),
+            "snap": snap, "questions": questions, "dev": dev_qs, "baseline": baseline,
             "results": results, "skipped": [n for a, n in FAST_ARMS + SLOW_ARMS if a not in results],
             "verdict": _verdict(results), "prescription": _prescription(dev_qs, fast, corpus, snap)}
 
@@ -515,6 +530,7 @@ def gate(folder: str, state: Path = STATE, k: int = K, tolerance: float = TOLERA
     honest default. An installed embedding backend is local and keyless (fastembed), so
     the dense arms cost time, not credentials. `full=False` is the fast path.
     """
+    started = time.perf_counter()
     auto = full is None
     if auto:
         full = dense.available()
@@ -640,7 +656,11 @@ def gate(folder: str, state: Path = STATE, k: int = K, tolerance: float = TOLERA
     # Latency is reported always and only fails the gate when the caller names a factor.
     # Timing on a shared runner is noisy; a check that flaps is worse than no check.
     latency: dict = {"baseline_ms": None, "now_ms": now["C"].get("median_ms"), "ratio": None,
-                     "failed": False}
+                     "failed": False,
+                     # the cost side: the whole scoring pass in seconds, counted from the
+                     # per-question times, so `trueline cost` can price a gate record
+                     "scoring_ms": round(sum(v["ms"] for v in (now["C"].get("per") or {}).values()
+                                             if "ms" in v), 3)}
     recorded = (baseline.get("latency") or {}).get("median_ms")
     if recorded and latency["now_ms"]:
         latency["baseline_ms"] = recorded
@@ -778,7 +798,8 @@ def gate(folder: str, state: Path = STATE, k: int = K, tolerance: float = TOLERA
                          "inside tolerance. Both are reported for completeness, not as the reason.")
     else:
         verdict_basis = ""
-    return {"verdict_basis": verdict_basis, "rename_note": rename_note,
+    return {"wall_ms": round((time.perf_counter() - started) * 1000, 1),
+            "verdict_basis": verdict_basis, "rename_note": rename_note,
             "bootstrap_note": bootstrap_note, "strict": strict,
             "diagnosis_instrument": diagnosis_instrument,
             "snap": snap, "baseline": baseline, "deltas": deltas, "regressed": regressed,

@@ -24,6 +24,45 @@ list of paths.
 
 ## Unreleased
 
+### `cost`: what a recorded run cost, and what that quality bought
+
+`gate` says how good a run was and nothing about what it cost, so a reader cannot tell a cheap
+improvement from an expensive one. `trueline cost` prices a run that already happened: it reads
+a baseline, or the `--json` of `init`, `run` or `gate`, and produces a costed record. It runs no
+retrieval and needs no key.
+
+Four quantities, each with its provenance. Tokens, dollars and latency are counted: the record
+names the metered model calls it made (zero, on every arm this repository ships), the billed
+minutes come from a dated price row, and the seconds are the machine's, which the record names.
+Review minutes are not measured unless a person records them with `--review-minutes`, because no
+run can know how long someone spent reading a verdict. A quantity nobody captured prints as not
+measured rather than as a zero, and appears in `not_measured` instead of being dropped.
+
+The rules are the reason this is a verb and not a multiplication. A ratio is counted only when
+every input under it is counted, and `estimated_inputs` names the one that was not. A per-dollar
+ratio whose denominator is under a cent prints with `informative: false` and the reason: on the
+demo corpus, 19 passing questions over one billed runner minute is 3,166 questions per dollar,
+which is arithmetic on a bill nobody can pay. Quality is read from the grader the record already
+ran, never recomputed, so the cost record cannot disagree with the gate that produced it, and a
+quality over zero questions emits no ratio at all.
+
+`trueline_gate/prices.json` ships with the package: one row per thing a run can consume, each
+with the page it was read from, the day it was read, and the observation that would make it
+wrong. A row older than 90 days turns dollars into an estimate and names itself; a runner the
+table does not hold is not priced, because a guessed price is the same sin as a guessed effect
+size; a row with no date, no source or no falsifier is a configuration error and nothing runs.
+
+`--against` compares two records over the same questions: the cost delta on each axis, the
+quality delta from the graders, and the questions that flipped by id in both directions with the
+gate's own paired test over them. Two records that did not measure the same question set are
+refused, because one quality divided by another's cost is not a comparison.
+
+The record now carries the cost side, so a reader can re-check it rather than trust it:
+`wall_ms`, `metered_calls`, `command` and `exit` in the JSON of `init`, `run` and `gate`,
+`scoring_ms` and the per-arm `passed`/`scored` counts in `gate`, and the command in the stored
+baseline. `tests/test_cost.py` is one test per rule, including the four ways to write a cost
+number that is not a measurement. The argument is [docs/cost.md](docs/cost.md).
+
 ### The README shows the whole output, not an abridged one
 
 The `check` example was presented as a command's output with two lines missing: the one naming

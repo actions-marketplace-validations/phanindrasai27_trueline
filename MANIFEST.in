@@ -5,6 +5,7 @@ include CONTRIBUTING.md
 include action.yml
 include Makefile
 include trueline
+include trueline_gate/prices.json
 
 recursive-include demo *.py *.txt
 recursive-include fixtures *.md *.json *.jsonl *.vtt *.pdf *.py *.sql *.js *.go *.rs *.sh
