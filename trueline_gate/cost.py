@@ -646,7 +646,10 @@ def basis_record(rec: dict, source: dict | None = None) -> dict:
     passed = quality.get("passed")
     if passed is None and quality.get("recall") is not None and quality.get("n"):
         passed = round(quality["recall"] * quality["n"])
-    quality_out = {"value": passed, "unit": "questions passing",
+    # A count with its denominator, not a rate: a rate hides n, and a reader cannot tell 25 of
+    # 27 from 250 of 270. The denominator travels on the same object so nobody has to divide to
+    # find out what the number is out of.
+    quality_out = {"value": passed, "of": quality.get("n"), "unit": "questions passing",
                    "provenance": quality.get("provenance") or NOT_MEASURED}
     if quality.get("recall") is not None:
         quality_out["rate"] = quality["recall"]
@@ -660,7 +663,14 @@ def basis_record(rec: dict, source: dict | None = None) -> dict:
                  and dollars_out["provenance"] == COUNTED else ESTIMATED)
         ratios["per_dollar"] = {"value": round((passed or 0) / dollars_out["value"], 4),
                                 "unit": "questions/USD", "provenance": state,
-                                "inputs": ["quality", "dollars"]}
+                                "inputs": ["quality", "dollars"],
+                                # The trap this rung exists to expose, in the same breath as
+                                # the number: a count over a cost only compares runs that scored
+                                # the same number of questions.
+                                "comparable_only_with": (
+                                    f"runs that scored the same {quality.get('n')} questions: this "
+                                    f"divides a count by a cost, so a larger question set gives a "
+                                    f"larger figure for the same quality")}
     else:
         ratios["per_dollar"] = {"value": None, "provenance": NOT_MEASURED,
                                 "inputs": ["quality", "dollars"],

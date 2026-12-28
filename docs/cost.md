@@ -192,9 +192,19 @@ Four things make the translation honest rather than a near neighbour of the sche
 - **The ratios name their inputs**, so a guard can see which side made a ratio estimated.
 
 One choice worth stating because it is not obvious: in the basis record, `quality.value` is the
-count of dev questions passing, not the recall rate, because that is the number the published
-per-dollar figure divides. The rate travels beside it as `quality.rate`. A reader who expects a
-rate in `quality` will find the count and the rate in the same object.
+count of dev questions passing, not the recall rate, and `quality.of` is the denominator beside
+it. A count with its denominator is more honest than a rate, because a rate hides n and a reader
+cannot tell 25 of 27 from 250 of 270. The rate travels beside both as `quality.rate`.
+
+That choice has a consequence, and it is printed with the ratio rather than left to be
+discovered: a per-dollar figure computed from a count only compares runs that scored the same
+number of questions. Two runs of different sizes produce two numbers that look comparable and are
+not, which is exactly the trap this rung exists to expose, so the record carries the caveat in
+`per_dollar.comparable_only_with` in the same breath as the number.
+
+And the sentence this section exists for: this is the first cost record in the family with **no
+person in the middle**. trueline emits basis's schema, basis's guard reads it, and the figure a
+stranger gets is the figure the emitter produced.
 
 The guard in `basis/cost.py` reports zero problems on this emitter's output for the four cases
 that matter: a counted record, a record whose price row postdates the run, a record with counted

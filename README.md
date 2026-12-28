@@ -483,7 +483,11 @@ not the same one, and the page says so rather than borrowing the authority. Two 
 did not measure the same question set are refused.
 
 The record is emitted in `basis`'s cost schema, because that repository is where the shape is
-specified and a stranger can implement it from the spec alone. `--format trueline` writes the
+specified and a stranger can implement it from the spec alone. This is the first cost record in
+the family with no person in the middle: the emitter writes the schema, the guard in `basis`
+reads it, and the figure a stranger gets is the figure the emitter produced. Quality is carried
+as a count with its denominator (`value` and `of`), not a rate, and the per-dollar ratio says in
+the same breath that it only compares runs that scored the same number of questions. `--format trueline` writes the
 earlier `trueline-cost/1` instead, so the figures this page states stay reproducible.
 
 Prices come from outside the repository and go stale, so `trueline_gate/prices.json` carries
