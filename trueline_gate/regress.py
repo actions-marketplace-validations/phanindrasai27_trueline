@@ -337,7 +337,7 @@ def default_questions(docs: int) -> int:
 
 def init(folder: str, limit: int = 0, state: Path = STATE, force: bool = False,
          full: bool = False, retriever=None, retriever_name: str = "bm25", exclude=(),
-         command: str | None = None) -> dict:
+         command: str | None = None, metered_calls: int = 0, model_calls: int = 0) -> dict:
     started = time.perf_counter()
     if full and not dense.available():
         raise SystemExit("--full needs an embedding backend: `pip install .[dense]`. Without one "
@@ -374,10 +374,10 @@ def init(folder: str, limit: int = 0, state: Path = STATE, force: bool = False,
         # without guessing. Wall time is a property of this machine as much as of the code,
         # which is why `trueline cost` names the machine beside the number.
         "wall_ms": round((time.perf_counter() - started) * 1000, 1),
-        # No arm in a gate, run or init record contacts a metered endpoint: BM25 scoring,
-        # local embeddings and the extractive answerer all run on this machine. Recorded as
-        # a counted zero rather than left absent, because absent would read as unknown.
-        "metered_calls": 0,
+        # Read from the counter at the one place a model call can happen (llm.usage), not
+        # asserted here: a record that printed a constant zero would be a claim no run could
+        # contradict, and the next person to add a model call to this path would never know.
+        "metered_calls": metered_calls, "model_calls": model_calls,
         "exclude": sorted(set(exclude)),
         "folder": snap["folder"], "digest": snap["digest"], "docs": len(snap["docs"]),
         # a note with no date of its own never answers a recency question; recorded so a

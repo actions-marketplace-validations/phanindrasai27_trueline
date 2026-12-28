@@ -20,10 +20,10 @@ import math
 import os
 import sys
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
-from . import __version__, config, cost, dense, regress, retrievers, similar, triage
+from . import __version__, config, cost, dense, llm, regress, retrievers, similar, triage
 
 # Exit codes are a contract the action and any wrapper depends on:
 #   0  passed
@@ -68,12 +68,14 @@ def cmd_init(a) -> int:
     retriever = retrievers.load(a.retriever) if getattr(a, "retriever", None) else None
     res = regress.init(a.folder, limit=a.questions, state=Path(a.state), force=a.force,
                        full=bool(a.full), command=_command(a),
+                       metered_calls=llm.usage.metered_calls, model_calls=llm.usage.calls,
                        retriever=retriever, retriever_name=a.retriever or "bm25", exclude=a.exclude)
     b, qs = res["baseline"], res["questions"]
     if a.json:
         print(json.dumps({
             "command": _command(a), "exit": 0, "wall_ms": b.get("wall_ms"),
-            "metered_calls": 0,
+            "recorded_at": b.get("created"),
+            "metered_calls": llm.usage.metered_calls, "model_calls": llm.usage.calls,
             "documents": b["docs"], "questions": b["questions"], "k": b["k"],
             "dev": len(b["dev"]), "sealed": len(b["sealed"]),
             "split_digest": b["split_digest"], "digest": b["digest"],
@@ -110,7 +112,8 @@ def cmd_run(a) -> int:
     if a.json:
         print(json.dumps({
             "command": _command(a), "exit": 0, "wall_ms": r.get("wall_ms"),
-            "metered_calls": 0,
+            "recorded_at": datetime.now().isoformat(timespec="seconds"), "sampled": False,
+            "metered_calls": llm.usage.metered_calls, "model_calls": llm.usage.calls,
             "documents": len(snap["docs"]), "dev": len(r["dev"]), "k": a.k,
             "baseline": {"created": base["created"], "documents": base["docs"],
                          "digest": base["digest"], "sealed": len(base["sealed"])},
@@ -178,7 +181,10 @@ def cmd_gate(a) -> int:
     if a.json:
         print(json.dumps({"command": _command(a),
                           "exit": 1 if g["failed"] else 0, "wall_ms": g.get("wall_ms"),
-                          "metered_calls": 0, "k": a.k,
+                          "metered_calls": llm.usage.metered_calls,
+                          "model_calls": llm.usage.calls, "k": a.k,
+                          "sampled": bool(g.get("sampled")),
+                          "recorded_at": datetime.now().isoformat(timespec="seconds"),
                           "passed": {arm: s.get("passed") for arm, s in g["now"].items()
                                      if s.get("n")},
                           "scored": {arm: s.get("n") for arm, s in g["now"].items()
@@ -335,7 +341,6 @@ def cmd_answers(a) -> int:
 
     judged = None
     if a.judge:
-        from . import llm
         if not llm.available():
             raise SystemExit("--judge needs a model: set TRUELINE_LLM_URL to an OpenAI-compatible "
                              "endpoint. Nothing else in this tool needs one.")
@@ -357,7 +362,9 @@ def cmd_answers(a) -> int:
                      "refused": bool(r.get("refused")), "score": r.get("score"),
                      "gold": list(q.get("sources") or [])}
                     for q, r in rows]
-        print(json.dumps({"unmatched_excludes": snap["summary"].get("unmatched_excludes", []),
+        print(json.dumps({"metered_calls": llm.usage.metered_calls,
+                          "model_calls": llm.usage.calls,
+                          "unmatched_excludes": snap["summary"].get("unmatched_excludes", []),
                           "questions": len(rows), "refused": refused,
                           "cited_the_gold_note": cited_gold, "answer_in_the_text": answer_in_text,
                           "judged": judged, "rows": per_item}, indent=2))
@@ -733,6 +740,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--version", action="version", version=f"trueline {__version__}")
     a = ap.parse_args(argv)
     a.argv = list(sys.argv[1:]) if argv is None else list(argv)
+    llm.usage.reset()
     try:
         config.apply(a, config.load(Path(a.state), a.config))
         _fill_defaults(a)

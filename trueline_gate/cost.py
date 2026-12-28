@@ -188,6 +188,7 @@ def _quality(rec: dict, kind: str, arm: str) -> dict:
     n = (rec.get("scored") or {}).get(arm) or rec.get("dev_questions")
     dev = rec.get("dev_questions")
     return {"recall": d.get("after"), "passed": (rec.get("passed") or {}).get(arm), "n": n,
+            "sampled": bool(rec.get("sampled")),
             "unit": f"recall@{rec.get('k', regress.K)}",
             "source": (f"the record's own gate: deltas.{arm}.after, over the {n} of {dev} dev "
                        f"questions that are ranked; the rest are counting questions, answered "
@@ -365,8 +366,10 @@ def _per_unit(quality: dict, dollars: dict, latency: dict, review: dict) -> tupl
                         "why": latency.get("why", "")})
 
     if review.get("value"):
-        add("questions passing per review minute", passed / review["value"],
-            "questions/minute", _provenance(COUNTED, review["provenance"]))
+        out.insert(0, {"name": "questions passing per review minute",
+                       "value": round(passed / review["value"], 4), "unit": "questions/minute",
+                       "provenance": _provenance(COUNTED, review["provenance"]),
+                       "informative": True})
     else:
         missing.append({"ratio": "questions passing per review minute", "why": review.get("why", "")})
     return out, missing
@@ -401,8 +404,27 @@ def _run_block(path: Path, rec: dict, kind: str, arm: str, priced_on: date) -> d
             "corpus": corpus, "questions": questions, "arm": arm,
             "retriever": rec.get("retriever"), "recorded_at": recorded_at,
             "priced_on": str(priced_on),
+            "priced_on_source": ("the record's own date" if record_date(rec) == priced_on
+                                 else "supplied on the command line"),
             "machine": {"python": platform.python_version(), "platform": platform.platform(),
                         "cpus": os.cpu_count()}}
+
+
+def record_date(rec: dict) -> date | None:
+    """The day the record was written, which is the day its prices have to be judged against.
+
+    A record is a claim about a run and a run has a date, so pricing it defaults to that date
+    rather than to today. Pricing a January run in July answers a different question, and
+    that question is available on purpose with --priced-on.
+    """
+    for field in ("created", "recorded_at"):
+        raw = rec.get(field)
+        if isinstance(raw, str) and len(raw) >= 10:
+            try:
+                return date.fromisoformat(raw[:10])
+            except ValueError:
+                continue
+    return None
 
 
 def costed(path: str | Path, *, prices: dict, arm: str = "C", runner: str = "local",
@@ -413,7 +435,7 @@ def costed(path: str | Path, *, prices: dict, arm: str = "C", runner: str = "loc
     p = Path(path)
     rec = read_record(p)
     kind = kind_of(rec)
-    priced_on = priced_on or date.today()
+    priced_on = priced_on or record_date(rec) or date.today()
     quality = _quality(rec, kind, arm)
     quality["provenance"] = COUNTED if (quality.get("n") and quality.get("recall") is not None) \
         else NOT_MEASURED
@@ -592,6 +614,15 @@ def render(rec: dict) -> str:
     lines.append(f"    review          {rval:>10}  {_state(r):<12} "
                  f"{r.get('basis') or r.get('why') or ''}")
     lines.append("")
+    if r.get("value") is not None:
+        lines.append(f"  attention  {r['value']:.1f} min of a person's time, {_state(r)}. At this "
+                     f"size that is the cost that decides between two configurations: the dollars "
+                     f"cannot.")
+    else:
+        lines.append("  attention  not measured, and it is the cost that scales: at this size the "
+                     "billed minute cannot separate two runs, and the minutes a person spends "
+                     "when it fails can. --review-minutes N records them.")
+    lines.append("")
     qual = rec["quality"]
     qv = f"{qual['recall']:.2f}" if qual.get("recall") is not None else "-"
     passed = qual.get("passed")
@@ -600,6 +631,10 @@ def render(rec: dict) -> str:
         detail = f"{passed} of {qual['n']} scored questions pass; {detail}"
     lines.append("  quality")
     lines.append(f"    {qual['unit']:<15} {qv:>10}  {_state(qual):<12} {detail}")
+    if qual.get("sampled"):
+        lines.append(f"    {'':<15} {'':>10}  {'':<12} sampled: the gate scored a subset of the "
+                     f"dev questions, so the quality side is a sample and so is every ratio "
+                     f"below it")
     lines.append("")
     lines.append("  per unit")
     for e in rec["per_unit"]:

@@ -64,18 +64,47 @@ A quality over zero questions is not a quality. If the record has no dev questio
 record's verdict is `unproven` and no ratio is emitted from it (C5), which is the same rule
 `basis` applies to a rate over nothing.
 
-## A ratio under a cent is arithmetic, not a result
+## The cost axis cannot separate two runs at this size
 
 Measured on the machine described in `docs/benchmarks.md` (1 vCPU, Xeon 8375C, 2 GB RAM,
 Python 3.10.12), on this repository's demo corpora: `trueline gate` over the 110-document
-corpus took 18.9 ms of wall time and 4.8 ms of scoring, and 19 of the 27 ranked dev questions
-passed.
+corpus took 18.9 ms of wall time and 4.8 ms of scoring, and the baseline `trueline init` took
+203.0 ms. Both bill one runner minute.
 
-Billed by the minute, as a hosted CI runner bills, that is one minute: $0.006 on a standard
-two-core Linux runner (price read 2026-12-28), and $0 on a public repository. Divide the 19
-passing questions by $0.006 and you get 3,166 questions per dollar, a number with a decimal
-point and no meaning, because the denominator is smaller than the smallest bill anyone can
-pay. The same gate on a laptop costs nothing metered and still takes the same 19 ms.
+That is the finding, and it is a fact about the scale rather than about this implementation.
+The billed unit is 60 seconds and the work is milliseconds, so the denominator is quantised to
+something roughly two hundred times larger than the thing being measured. The per-dollar
+ratios that come out, 4,166 and 3,166 questions per dollar, are both printed with
+`informative: false`, because a number like that is a measurement of GitHub's rounding.
+
+The number a reader needs is where that stops being true. At 4,000 documents a gate is about
+2 s on this machine; at 50,000 it is 34.5 s (`docs/benchmarks.md`, same machine). Extrapolating
+that curve, a gate fills a billed minute somewhere around 85,000 documents. That figure is the
+one number in this note that is not measured, and it is labelled as such: it is an
+extrapolation between two measured points, not a run. Below it, a per-dollar comparison
+between two configurations is arithmetic on a unit neither of them reached.
+
+## The cost that scales is attention
+
+If dollars cannot discriminate at any realistic size for a tool that makes no metered call,
+the axis that separates two configurations is the time a person spends on the result. So
+`review_minutes` is the first ratio this record prints, not the third of five, and its
+provenance gets the same treatment as the tokens:
+
+- counted only when a person records it with `--review-minutes`, because they were there;
+- estimated when they pass `--estimate-review-minutes` and a reason, and the reason is kept
+  beside the number;
+- absent otherwise, with the reason printed and the ratio left out rather than set to zero.
+
+That last case is the common one, and it is deliberate. A rung whose honest centre is a
+number only a human can supply is more useful than one that multiplies a count by a price and
+calls the product a measurement.
+
+## A ratio under a cent is arithmetic, not a result
+
+The rule is mechanical: a per-unit figure carries `informative: true` or `false`, and below a
+cent it is printed with `informative: false` and the reason. The number stays on the page
+because a reader may want to divide it themselves; what it loses is the status of a result.
 
 So a per-unit figure carries `informative: true` or `false`. Below a cent the number is
 printed with `informative: false` and the reason, rather than presented as a result. The cost
@@ -123,11 +152,22 @@ takes a second record, `--against`, and answers with three things side by side:
 The last one is the part a table of averages cannot give you: an arm that is 11 times slower
 and 0.03 better has bought three named questions, and a reader can go and read those three.
 
+The paired test the comparison reuses is McNemar's exact test, whose null is a coin per flip
+under a corpus change. Comparing two retrievers over one corpus is a related claim and not the
+same one; the comparison reports the p-value and does not claim the corpus-change reading.
+
 Two records are only compared when they measured the same question set. If the split digests
 differ, the comparison refuses (C7): different questions are different measurements, and
 dividing one quality by another's cost is the arithmetic-dressed-as-evaluation mistake with
 extra steps. A comparison also says when fewer than five questions flipped one way, because
 on a set that small the paired test cannot separate a real change from a coin.
+
+## A sampled run says so
+
+`gate --sample N` scores a subset of the dev questions for time. A sampled run priced as if it
+had scored everything is wrong in the flattering direction: the quality side shrinks and
+nothing on the record says why. So the gate record carries `sampled`, and `trueline cost`
+repeats it beside the quality and beside every ratio that rests on it.
 
 ## What this cannot see
 
@@ -141,9 +181,18 @@ on a set that small the paired test cannot separate a real change from a coin.
   metered-call count; both are `not_measured` and the record says which version records
   them.
 - **Prices after the day they were checked.** A row older than 90 days turns dollars into an
-  estimate and names the row. The table is not a subscription; re-check it.
+  estimate and names the row. That is a mitigation, not a check: a price that changed
+  yesterday is still printed as counted today, because nothing here fetches the pricing page.
+- **Whether the quality number is stable.** `passed` is a point count over the ranked
+  questions, so on the demo corpus one flipped question is 3.7% of the score and no interval
+  travels with it. The denominator is printed; the interval is not computed.
 
 ## The price table
+
+A record is priced against its own date, not against today: a record is a claim about a run
+and a run has a date. `--priced-on` overrides that when the question you are asking is "is
+this price current now", which is a different question and now has a different flag value
+rather than sharing one default.
 
 `trueline_gate/prices.json` holds one row per thing a run can consume. A row has a `sku`, a
 unit, a price, the page it was read from, the day it was read, and a `falsifier`: the
