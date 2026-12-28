@@ -285,7 +285,8 @@ def _dollars(prices: dict, runner: str, latency: dict, billed_minutes: int | Non
     out = {"value": value, "unit": "USD",
            "provenance": ESTIMATED if (stale or postdates) else COUNTED,
            "price_row": row["sku"], "price_checked_on": str(row["checked_on"]),
-           "price_source": row["source"], "billed_minutes": billed_minutes,
+           "price_source": row["source"], "price_falsifier": row.get("falsifier"),
+           "billed_minutes": billed_minutes,
            "usd_per_minute": float(row["usd"]), "stale": stale, "basis": basis}
     if postdates:
         out["why"] = (f"the price row was read on {checked}, after the run on {run_date}: nobody "
@@ -558,6 +559,137 @@ def _delta(a: dict, b: dict, group: str, field: str) -> float | None:
     if not isinstance(va, (int, float)) or not isinstance(vb, (int, float)):
         return None
     return round(vb - va, 6)
+
+
+# ------------------------------------------------------------------ basis's schema
+
+BASIS_FORMAT = "basis/cost/1"
+
+
+def _dig(node, path: str):
+    for step in path.split("."):
+        if not isinstance(node, dict) or step not in node:
+            return None
+        node = node[step]
+    return node
+
+
+def basis_record(rec: dict, source: dict | None = None) -> dict:
+    """The same run in basis's cost schema, which is the family's format standard.
+
+    basis is where the shape is specified, so the emitter conforms rather than asking every
+    reader to translate. The four things that make the translation honest:
+
+    - `not_measured` stays a provenance with a `why`, never a null and never a zero;
+    - every counted quantity says what it is `about` and names the field that carries it, so a
+      reader can dig for the number instead of trusting the label;
+    - the price rows travel with the record, each dated, and the record says the day it priced
+      the run, so a row read after the run is an estimate with the reason attached;
+    - the ratios name their inputs, so a guard can see which side made them estimated.
+
+    The run's own record travels under `trueline` and the fields this record was built from
+    under `source_record`, because `in_record` has to point at something a stranger can read.
+    """
+    q = rec["quantities"]
+    run = rec["run"]
+    source = source or {}
+    rows = []
+    dollars = q["dollars"]
+    if dollars.get("price_row") and dollars.get("usd_per_minute") is not None:
+        rows.append({"sku": dollars["price_row"], "unit": "minute",
+                     "usd": float(dollars["usd_per_minute"]), "per": 1,
+                     "source": dollars.get("price_source"),
+                     "checked_on": dollars.get("price_checked_on"),
+                     "falsifier": dollars.get("price_falsifier")})
+
+    def counted(value, unit: str, path: str, sku=None) -> dict:
+        return {"value": value, "unit": unit, "sku": sku, "provenance": COUNTED,
+                "about": "run", "in_record": path}
+
+    quantities: dict = {}
+    if source.get("wall_ms") is not None:
+        quantities["wall_ms"] = counted(source["wall_ms"], "millisecond", "source_record.wall_ms")
+    if source.get("metered_calls") is not None:
+        quantities["metered_calls"] = counted(source["metered_calls"], "calls",
+                                              "source_record.metered_calls")
+    tokens = q["tokens"]
+    if tokens.get("provenance") == COUNTED:
+        quantities["tokens"] = counted(tokens.get("value"), "tokens",
+                                       "trueline.quantities.tokens.value")
+    else:
+        quantities["tokens"] = {"value": None, "unit": "tokens", "sku": None,
+                                "provenance": NOT_MEASURED,
+                                "why": tokens.get("why") or tokens.get("basis")}
+    if dollars.get("billed_minutes") is not None and dollars.get("provenance") != NOT_MEASURED:
+        quantities["billed_minutes"] = counted(dollars["billed_minutes"], "minute",
+                                               "trueline.quantities.dollars.billed_minutes",
+                                               sku=dollars["price_row"])
+    review = q["review_minutes"]
+    quantities["review_minutes"] = {
+        "value": review.get("value"), "unit": "minutes", "sku": None,
+        "provenance": review.get("provenance") or NOT_MEASURED,
+    }
+    if review.get("provenance") == COUNTED:
+        # A person's minutes are not a provider's invoice, so this is about the run: the record
+        # carries the number whoever watched the clock supplied, and the trace points at it.
+        quantities["review_minutes"].update({"about": "run",
+                                             "in_record": "quantities.review_minutes.value"})
+    elif review.get("provenance") in (ESTIMATED, NOT_MEASURED):
+        quantities["review_minutes"]["why"] = review.get("basis") or review.get("why")
+
+    dollars_out = {"value": dollars.get("value"), "provenance": dollars.get("provenance")}
+    if dollars.get("provenance") in (ESTIMATED, NOT_MEASURED):
+        dollars_out["why"] = dollars.get("why")
+    quantities["dollars"] = dollars_out
+
+    quality = rec["quality"]
+    passed = quality.get("passed")
+    if passed is None and quality.get("recall") is not None and quality.get("n"):
+        passed = round(quality["recall"] * quality["n"])
+    quality_out = {"value": passed, "unit": "questions passing",
+                   "provenance": quality.get("provenance") or NOT_MEASURED}
+    if quality.get("recall") is not None:
+        quality_out["rate"] = quality["recall"]
+        quality_out["rate_unit"] = quality.get("unit")
+    if quality.get("sampled"):
+        quality_out["sampled"] = True
+
+    ratios: dict = {}
+    if dollars_out["value"]:
+        state = (COUNTED if quality_out["provenance"] == COUNTED
+                 and dollars_out["provenance"] == COUNTED else ESTIMATED)
+        ratios["per_dollar"] = {"value": round((passed or 0) / dollars_out["value"], 4),
+                                "unit": "questions/USD", "provenance": state,
+                                "inputs": ["quality", "dollars"]}
+    else:
+        ratios["per_dollar"] = {"value": None, "provenance": NOT_MEASURED,
+                                "inputs": ["quality", "dollars"],
+                                "why": dollars_out.get("why") or "no priced quantity in this record"}
+    review_q = quantities["review_minutes"]
+    if review_q["value"]:
+        ratios["per_review_minute"] = {
+            "value": round((passed or 0) / review_q["value"], 4), "unit": "questions/minute",
+            "provenance": (COUNTED if review_q["provenance"] == COUNTED else ESTIMATED),
+            "inputs": ["quality", "review_minutes"]}
+    else:
+        ratios["per_review_minute"] = {"value": None, "provenance": NOT_MEASURED,
+                                       "inputs": ["quality", "review_minutes"],
+                                       "why": review_q.get("why") or "review minutes were not measured"}
+
+    return {
+        "format": BASIS_FORMAT,
+        "run": run.get("command") or run.get("record"),
+        "run_at": (run.get("recorded_at") or run.get("priced_on") or "")[:19],
+        "priced_on": run.get("priced_on"),
+        "price_table": {"rows": rows},
+        "quantities": quantities,
+        "quality": quality_out,
+        "ratios": ratios,
+        "cannot_see": rec["cannot_see"],
+        "falsifier": rec["falsifier"],
+        "source_record": source,
+        "trueline": rec,
+    }
 
 
 # ------------------------------------------------------------------ printing

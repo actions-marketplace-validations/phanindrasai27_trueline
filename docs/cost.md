@@ -169,6 +169,37 @@ had scored everything is wrong in the flattering direction: the quality side shr
 nothing on the record says why. So the gate record carries `sampled`, and `trueline cost`
 repeats it beside the quality and beside every ratio that rests on it.
 
+## The record is emitted in basis's schema
+
+`basis` is the family's format standard: a stranger can implement it from `SPEC.md` alone, which
+is the whole argument for having one. So the emitter conforms rather than asking every reader to
+translate. `trueline cost` writes `basis/cost/1` by default; `--format trueline` writes
+`trueline-cost/1`, the schema the numbers in this note were computed with, and keeps a reader for
+it so those numbers stay reproducible after the change.
+
+Four things make the translation honest rather than a near neighbour of the schema:
+
+- **`not_measured` is a first-class provenance**, with a `why`, never a null and never a zero. It
+  is the honest answer for most of a keyless run.
+- **Every counted quantity names the field that carries it.** `wall_ms` and `metered_calls` trace
+  to the run record the basis record embeds under `source_record`, and the derived quantities
+  trace to the trueline record embedded under `trueline`. A reader can dig for the number instead
+  of trusting the label, which is the difference between a count and a constant with a label on
+  it.
+- **The price rows travel with the record**, each dated and sourced, and the record says the day
+  it priced the run. A row read after the run makes the dollars an estimate with the reason
+  attached, which is the mirror rule above, now checked from the outside.
+- **The ratios name their inputs**, so a guard can see which side made a ratio estimated.
+
+One choice worth stating because it is not obvious: in the basis record, `quality.value` is the
+count of dev questions passing, not the recall rate, because that is the number the published
+per-dollar figure divides. The rate travels beside it as `quality.rate`. A reader who expects a
+rate in `quality` will find the count and the rate in the same object.
+
+The guard in `basis/cost.py` reports zero problems on this emitter's output for the four cases
+that matter: a counted record, a record whose price row postdates the run, a record with counted
+review minutes, and a record with an estimated review minute.
+
 ## What this cannot see
 
 - **The price of the machine you already own.** A local run is priced at zero metered

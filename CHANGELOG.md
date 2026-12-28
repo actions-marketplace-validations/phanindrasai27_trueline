@@ -24,6 +24,20 @@ list of paths.
 
 ## Unreleased
 
+### The cost record is emitted in basis's schema
+
+`basis` is the family's format standard, so the emitter conforms: `trueline cost` now writes
+`basis/cost/1` by default, and `--format trueline` keeps `trueline-cost/1` for the figures already
+published against it. Four things carry over rather than being lost in translation:
+`not_measured` stays a provenance with a `why`; every counted quantity names the field that holds
+it, so `metered_calls` traces to the run record embedded under `source_record` instead of asking
+for trust; the price rows travel with the record and a row read after the run makes the dollars an
+estimate with the reason; and the ratios name their inputs. The guard in `basis/cost.py` reports
+zero problems on the output for a counted record, a post-run price row, counted review minutes and
+an estimated one, and the published per-dollar figure is unchanged at 4,166.6667 on the demo
+baseline.
+
+
 ### `cost`: what a recorded run cost, and what that quality bought
 
 `gate` says how good a run was and nothing about what it cost, so a reader cannot tell a cheap

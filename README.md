@@ -482,6 +482,10 @@ per flip under a corpus change; comparing two retrievers over one corpus is a re
 not the same one, and the page says so rather than borrowing the authority. Two records that
 did not measure the same question set are refused.
 
+The record is emitted in `basis`'s cost schema, because that repository is where the shape is
+specified and a stranger can implement it from the spec alone. `--format trueline` writes the
+earlier `trueline-cost/1` instead, so the figures this page states stay reproducible.
+
 Prices come from outside the repository and go stale, so `trueline_gate/prices.json` carries
 a row per thing a run can consume, each with the page it was read from, the day it was read,
 and the observation that would make it wrong. A row older than 90 days turns dollars into an
