@@ -63,6 +63,28 @@ The record now carries the cost side, so a reader can re-check it rather than tr
 baseline. `tests/test_cost.py` is one test per rule, including the four ways to write a cost
 number that is not a measurement. The argument is [docs/cost.md](docs/cost.md).
 
+### The cost fields are read, not asserted
+
+`metered_calls` was a constant `0` in the code with a test that asserted the constant, so it
+would have kept saying zero after the first model call was added to the gate path. The count
+now lives in `llm.usage`, incremented at the one place a call can happen, and the record
+commands read it; a call to a local endpoint counts as a call and not as a metered one. The
+test sets the counter and asserts the record follows it, so it can fail.
+
+`gate --sample N` now records `sampled`, and `trueline cost` repeats it beside the quality and
+beside every ratio resting on it: a sampled run priced as though it scored everything is wrong
+in the flattering direction.
+
+A record is priced against its own date rather than against today. `--priced-on` still asks the
+other question, is this price current now, and the record says which of the two it answered.
+
+And the finding the first version buried: at 27 scored questions the billed minute is roughly
+two hundred times larger than the work, so a per-dollar ratio measures GitHub's rounding. The
+page now says that first, publishes where the axis starts to discriminate (about 85,000
+documents, extrapolated between two measured points and labelled as such), and makes review
+minutes the headline ratio, because attention is the cost that actually separates two
+configurations.
+
 ### The README shows the whole output, not an abridged one
 
 The `check` example was presented as a command's output with two lines missing: the one naming
