@@ -63,6 +63,14 @@ The record now carries the cost side, so a reader can re-check it rather than tr
 baseline. `tests/test_cost.py` is one test per rule, including the four ways to write a cost
 number that is not a measurement. The argument is [docs/cost.md](docs/cost.md).
 
+### A price row read after the run is an estimate for that run
+
+The mirror of the staleness rule, and the case a reader will not notice. A row checked on
+2026-12-28 cannot have priced a run on 2026-12-18, whatever its age, so dollars is `estimated`
+with that reason and the record says which of the two rules fired. The counted case is a row
+that was current when the run happened. `tests/test_cost.py` has one test each way, and the
+fixture baseline, which predates the price table, now prices as an estimate and says why.
+
 ### The cost fields are read, not asserted
 
 `metered_calls` was a constant `0` in the code with a test that asserted the constant, so it
