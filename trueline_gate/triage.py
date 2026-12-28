@@ -219,12 +219,23 @@ def _advice(verdict: str, docs: int, ranked: int, buckets: Counter, find: dict,
             f"thing. That is why the score is low, and deleting exact copies will not move it: "
             f"the notes that remain still say the same thing.")
         out.append(
-            "Consolidate: keep one note per group and merge in whatever the others add, or "
-            "accept that this corpus has very little to retrieve and will not be gated "
-            "usefully. `trueline duplicates --folder PATH` lists the groups.")
+            "Consolidate: keep one note per group and merge in whatever the others add. "
+            "`trueline duplicates --folder PATH --residue` prints what each note adds once the "
+            "group's shared words are taken out, which is the merge list without reading the "
+            "notes; on a duplicated export it is a number per note and there is nothing to merge.")
+        # where the path ends, because "consolidate" is a step and not a destination: the reader
+        # who consolidates and runs init otherwise meets a thin-corpus warning and has been told
+        # the truth twice and helped once
+        per_note = ranked / docs if docs else 0.0
+        needed = int(THIN_QUESTIONS / per_note) + 1 if per_note else 0
         out.append(
-            "A gate is not what this corpus needs yet. Write the notes down as distinct notes "
-            "first, then run this again.")
+            f"Where that ends: consolidation leaves {distinct} notes, and {distinct} notes is a "
+            f"corpus to write in, not to gate. A gate needs about {THIN_QUESTIONS} scored "
+            f"questions before it can fail on a real change, and this corpus yields {per_note:.2f} "
+            f"scored questions per note, so roughly {needed} notes is where a gate starts to mean "
+            f"something. The number to watch is the scored-question count this command prints: "
+            f"write until it reaches {THIN_QUESTIONS} and the verdict stops saying consolidate, "
+            f"then run `trueline init`.")
     elif verdict == "ties":
         out.append(
             f"{buckets['tie']} of the {ranked} questions that were scored are in a tie: more "

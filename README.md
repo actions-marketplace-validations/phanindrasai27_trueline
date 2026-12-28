@@ -133,8 +133,8 @@ trueline check  vault/notes
 
   what to do
     - 290 documents, and 8 distinct ones: the largest groups are 40, 40, 35 documents that say the same thing. That is why the score is low, and deleting exact copies will not move it: the notes that remain still say the same thing.
-    - Consolidate: keep one note per group and merge in whatever the others add, or accept that this corpus has very little to retrieve and will not be gated usefully. `trueline duplicates --folder PATH` lists the groups.
-    - A gate is not what this corpus needs yet. Write the notes down as distinct notes first, then run this again.
+    - Consolidate: keep one note per group and merge in whatever the others add. `trueline duplicates --folder PATH --residue` prints what each note adds once the group's shared words are taken out, which is the merge list without reading the notes; on a duplicated export it is a number per note and there is nothing to merge.
+    - Where that ends: consolidation leaves 8 notes, and 8 notes is a corpus to write in, not to gate. A gate needs about 40 scored questions before it can fail on a real change, and this corpus yields 0.34 scored questions per note, so roughly 118 notes is where a gate starts to mean something. The number to watch is the scored-question count this command prints: write until it reaches 40 and the verdict stops saying consolidate, then run `trueline init`.
 ```
 
 Two numbers do the work. **Findability** asks whether the index can find a note from the note's
@@ -152,8 +152,10 @@ Only the last one is about the retriever, which is why "fix retrieval first" was
 sentence for this corpus. And the last line of the numbers is the one that decides the advice:
 290 notes holding 8 distinct documents is not a corpus to dedupe, it is a corpus to consolidate,
 because deleting the copies leaves the same eight things written 250 times. `trueline duplicates
---folder notes` prints the groups, exact copies first and then near-duplicates with paths, so
-the work is mechanical. It lists; it never deletes.
+--folder notes` prints the groups, exact copies first and then near-duplicates with paths, and
+`--residue` adds what each note in a group contributes once the group's shared words are taken
+out: on this corpus that is one number per note, so the group is one note and forty numbers and
+the merge needs no reading at all. It lists; it never deletes.
 
 `check` ends with what to do about the cause it found, and on a corpus that is weak but not
 hopeless it adds the thing the old message missed: a baseline recorded now is still worth having

@@ -88,5 +88,56 @@ class DuplicatesTest(unittest.TestCase):
         self.assertLess(after["distinct"], 25)      # still a handful of documents, not 250
 
 
+    def test_the_end_of_the_path_says_what_the_corpus_is_then(self) -> None:
+        """Consolidate first, then check: the reader has to be told what is left, not step one.
+
+        The advice says consolidate, and consolidation alone does not reach a gate: 290 notes
+        become 8, and 8 notes is a corpus to write in. A reader who is told only "consolidate"
+        and then meets a thin-corpus warning has been given two true sentences and an afternoon.
+        """
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT))
+        from trueline_gate import regress, similar
+
+        state = self.tmp / "endstate-state"
+        snap = regress.snapshot(self.tmp / "vault", state)
+        groups = similar.clusters(snap["docs"])
+        by_id = {d["id"]: d for d in snap["docs"]}
+        consolidated = self.tmp / "consolidated"
+        consolidated.mkdir()
+        for n, group in enumerate(groups, 1):
+            (consolidated / f"note-{n}.md").write_text(by_id[group[0]]["text"], encoding="utf-8")
+        self.assertEqual(len(list(consolidated.glob("*.md"))), 8)
+
+        result = run(self.tmp, "--state", "endstate", "check", "--folder", "consolidated")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(run(self.tmp, "--state", "endstate", "check", "--folder", "consolidated",
+                              "--json").stdout)
+        # it is no longer a corpus of one note repeated, and it is still not a corpus to gate
+        self.assertNotEqual(data["verdict"], "consolidate")
+        self.assertEqual(data["documents"], 8)
+        self.assertLess(data["scored"], 40)
+        self.assertIn("is thin", result.stdout)
+        self.assertIn("40", result.stdout)          # the number that says when a gate starts to mean something
+        self.assertGreater(data["recall"], 0.5)     # and the score did move, so the advice worked
+
+    def test_the_residue_shows_a_merge_list_without_reading_the_notes(self) -> None:
+        result = run(self.tmp, "--state", "s6", "duplicates", "--folder", "vault", "--residue")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # the payoff line: a group that is one note and forty numbers needs no merge at all
+        self.assertIn("this group is one note and 40 numbers, keep one", result.stdout)
+        data = json.loads(run(self.tmp, "--state", "s6", "duplicates", "--folder", "vault",
+                              "--residue", "--json").stdout)
+        first = data["residues"][0]
+        self.assertEqual(len(first["group"]), 40)
+        self.assertEqual(first["numbers_only"], 40)
+        self.assertTrue(all(len(v) == 1 and v[0].isdigit() for v in first["adds"].values()))
+
+    def test_the_default_output_stays_a_list_of_paths(self) -> None:
+        result = run(self.tmp, "--state", "s7", "duplicates", "--folder", "vault", "--show", "1")
+        self.assertNotIn("adds", result.stdout)
+        self.assertIn("files say the same thing: keep one", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
