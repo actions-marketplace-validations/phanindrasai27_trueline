@@ -49,23 +49,25 @@ class CheckTest(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_a_redundant_corpus_is_named_as_ties_and_told_to_dedupe(self) -> None:
+    def test_a_redundant_corpus_is_named_as_one_document_and_told_to_consolidate(self) -> None:
         notes = redundant_corpus(self.tmp)
         result = run(self.tmp, "--state", "state", "check", "--folder", str(notes))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("findable", result.stdout)
-        self.assertIn("tie", result.stdout)
-        self.assertIn("Dedupe", result.stdout)
+        self.assertIn("1 of 58 documents say something the others do not", result.stdout)
+        self.assertIn("Consolidate", result.stdout)
         # the advice a bad score used to produce, which is wrong for this corpus
         self.assertNotIn("Fix retrieval first", result.stdout)
-        self.assertIn("ratchet", result.stdout)
+        # and no "gate it anyway": a corpus that is one note repeated is not a ratchet either
+        self.assertNotIn("Gate it anyway", result.stdout)
 
-    def test_the_verdict_is_in_the_json_and_says_ties(self) -> None:
+    def test_the_verdict_is_in_the_json_and_says_consolidate(self) -> None:
         notes = redundant_corpus(self.tmp)
         result = run(self.tmp, "--state", "state", "check", "--folder", str(notes), "--json")
         self.assertEqual(result.returncode, 0, result.stderr)
         data = json.loads(result.stdout)
-        self.assertEqual(data["verdict"], "ties")
+        self.assertEqual(data["verdict"], "consolidate")
+        self.assertEqual(data["distinct"], 1)
         self.assertGreater(data["buckets"]["tie"], data["buckets"]["ranking"])
         self.assertGreater(data["duplicates"], 0)
         self.assertLess(data["recall"], 0.6)

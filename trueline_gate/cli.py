@@ -4,6 +4,7 @@
     trueline run  --folder PATH      the arms, the verdict, the prescription
     trueline gate --folder PATH      compare with the baseline, exit 1 on regression
     trueline check --folder PATH     before any baseline: is a low score retrieval or notes
+    trueline duplicates --folder PATH  which documents are the same document
     trueline explain ID              which mechanism made one question fail
 """
 from __future__ import annotations
@@ -16,7 +17,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, config, dense, regress, retrievers, triage
+from . import __version__, config, dense, regress, retrievers, similar, triage
 
 # Exit codes are a contract the action and any wrapper depends on:
 #   0  passed
@@ -385,8 +386,10 @@ def cmd_check(a) -> int:
         print(f"  a ranking can decide {r['decidable']} of the {r['scored']} questions "
               f"({r['ceiling']:.2f}). The other {r['scored'] - r['decidable']} measure your notes, "
               f"not your retriever.")
+        print(f"  distinct    {r['distinct']} of {r['documents']} documents say something the others "
+              f"do not (grouped at {r['cluster_threshold']:.2f} word overlap)")
         if r["duplicates"]:
-            print(f"  {r['duplicates']} document(s) are exact duplicates of another document.")
+            print(f"  {r['duplicates']} of them are exact copies of another document.")
         if r["counting"] or r["absent"]:
             print(f"  ({r['counting']} counting question(s) are answered by arithmetic and "
                   f"{r['absent']} have no note in the corpus; neither is a ranking result.)")
@@ -396,6 +399,43 @@ def cmd_check(a) -> int:
     print("  what to do")
     for line in r["advice"]:
         print(f"    - {line}")
+    return 0
+
+
+def cmd_duplicates(a) -> int:
+    """Which documents are the same document, or near enough that retrieval cannot tell."""
+    _need_folder(a)
+    r = similar.report(a.folder, state=Path(a.state), exclude=a.exclude, threshold=a.threshold)
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 0
+    print(f"trueline duplicates  {r['folder']}")
+    print(f"  {r['documents']} documents: {r['distinct_texts']} distinct texts, "
+          f"{r['distinct']} distinct documents at {r['threshold']:.2f} word overlap")
+    if not r["exact"] and not r["near"]:
+        print("\n  nothing is duplicated. This corpus says distinct things.")
+        return 0
+    if r["exact"]:
+        print(f"\n  exact copies: {sum(len(g) for g in r['exact'])} files in {len(r['exact'])} groups")
+        for group in r["exact"][:a.show]:
+            print(f"    keep  {group[0]}")
+            for other in group[1:4]:
+                print(f"          {other}")
+            if len(group) > 4:
+                print(f"          and {len(group) - 4} more")
+        if len(r["exact"]) > a.show:
+            print(f"    and {len(r['exact']) - a.show} more groups (--json for all of them)")
+    if r["near"]:
+        print(f"\n  near-duplicates, largest first: {len(r['near'])} groups")
+        for group in r["near"][:a.show]:
+            print(f"    {len(group):>3} files say the same thing: keep one, or merge what differs")
+            for path in group[:3]:
+                print(f"          {path}")
+            if len(group) > 3:
+                print(f"          and {len(group) - 3} more")
+        if len(r["near"]) > a.show:
+            print(f"    and {len(r['near']) - a.show} more groups (--json for all of them)")
+    print("\n  Nothing was changed: this lists, it does not delete.")
     return 0
 
 
@@ -550,6 +590,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true")
     _also_after_the_verb(p)
     p.set_defaults(fn=cmd_answers)
+
+    p = sub.add_parser("duplicates", help="which documents are the same document, or near "
+                                          "enough that no ranking can tell them apart")
+    p.add_argument("--exclude", action="append", default=None, metavar="PATTERN",
+                   help="skip relative paths matching a case-sensitive glob (repeatable)")
+    p.add_argument("--folder", default=None)
+    p.add_argument("--threshold", type=float, default=similar.THRESHOLD,
+                   help="word overlap at which two documents count as the same document")
+    p.add_argument("--show", type=int, default=5, help="how many groups to print")
+    p.add_argument("--json", action="store_true")
+    _also_after_the_verb(p)
+    p.set_defaults(fn=cmd_duplicates)
 
     p = sub.add_parser("check", help="measure a folder before you gate it: is a low score "
                                      "your retrieval or your notes?")

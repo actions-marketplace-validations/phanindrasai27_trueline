@@ -5,6 +5,40 @@ Xeon 8375C, 2 GB RAM, Python 3.10), on a corpus the repository can rebuild: the 
 from `demo/make_demo.py`, 4,000 and 50,000 documents from `tools/make_wide.py`, or the
 fixtures. A figure whose corpus is not one of those does not belong here.
 
+## 0.6.1, 28 December 2026
+
+### `check` told a reader to dedupe, and dedupe did not work
+
+The advice `check` shipped with was wrong for the corpus it was measured on. On the 290-note
+export from `tools/make_vault.py` it said "dedupe and strip the boilerplate"; deleting all 40
+exact copies moved recall from 0.040 to 0.035 and the ties from 95 to 82, and stripping every
+line in 90% or more of the notes removed nothing, because the shared text sits inside the
+sentence rather than on its own line.
+
+The corpus holds 290 notes and 8 distinct documents, grouped at 0.80 word overlap: eight
+clusters of 30 to 40 notes. There is nothing to retrieve because the same eight things are
+written 290 times. Naming a cause confidently and getting it wrong is the defect this family of
+tools exists to catch, and it was in this tool.
+
+So `check` now counts distinct documents and says **consolidate** rather than dedupe when the
+groups are large, and the verdict carries the count and the three largest group sizes. The
+finding is recorded in `docs/first-look.md` as a worked example, and
+`tests/test_duplicates.py` asserts it: removing the exact copies has to leave the verdict where
+it was.
+
+### `trueline duplicates`
+
+Prints the groups behind that number: exact copies first, the original of each marked as the one
+to keep, then near-duplicates largest first, each with its paths. `--threshold` sets the word
+overlap at which two documents count as one, `--json` returns all of it. It lists and never
+deletes.
+
+The grouping prefilter is a length window, which is exact: a pair whose word counts are more
+than 1/threshold apart cannot reach the threshold and is never compared. It removes most pairs on
+a corpus whose documents vary in length and nothing on one where they do not, where 4,000
+documents of near-identical length take about five seconds. That is stated in the code rather
+than hidden, and minhash earns its place only if a real corpus shows the window is not enough.
+
 ## 0.6.0, 28 December 2026
 
 ### `trueline check`: the first ten minutes, before a baseline

@@ -122,6 +122,46 @@ front of the reader rather than a fixed warning.
 - **A model to judge the answers.** It would break the keyless, offline, no-network promise
   that makes the gate runnable in CI, and the gate is the product.
 
+## What this got wrong on the day it shipped
+
+`check` went out on the morning of 28 December telling a reader whose corpus scored 0.04 to
+"dedupe before you index, keeping the newest copy of a near-identical note, and strip the
+boilerplate every note repeats". Both halves of that were wrong for the corpus it was measured
+on, and it took one walk to find out.
+
+Deleting every exact copy, all 40 of them, and re-running: recall went from 0.040 to 0.035, the
+ties from 95 to 82, and the verdict did not change. Stripping every line that appears in 90% or
+more of the notes removed nothing, because the shared text sits inside the sentence ("Standup
+notes. Blockers: none. Notes: 118. Talked about the daily standup again. Tags: #work #standup
+...") rather than on a line of its own, so a line-based tool cannot see it at all.
+
+The reason is the number the command did not compute. That corpus holds 290 notes and **8
+distinct documents**: grouped at 0.80 word overlap, they are eight clusters of 30 to 40 notes
+each. There is nothing to retrieve because the same eight things are written 290 times, and the
+honest sentence is "consolidate this to eight notes, or accept that a gate here measures almost
+nothing". "Dedupe" was a confident diagnosis of the wrong cause, which is the exact defect this
+family of tools exists to catch, found here in the tool itself.
+
+So the verdict now carries the distinct-document count, says **consolidate** rather than dedupe
+when the groups are large, and `trueline duplicates` prints the groups with paths so the work is
+mechanical instead of an afternoon. `tests/test_duplicates.py` asserts the finding rather than
+the fix: removing the exact copies must leave the verdict where it was, because that is what
+proves the number is doing the work and the duplicate count was not.
+
+The same statistic separates cleanly elsewhere, which is why it is worth having: FastAPI's 163
+pages are 163 distinct documents, all singletons, and this repository's own team notes are 12 of
+12. The command only says consolidate when the corpus is genuinely one note written many times.
+
+### The prefilter, and what it does not buy
+
+Grouping is a pairwise comparison, and the only pairs that can reach 0.80 overlap are those
+whose word counts are within 1/0.80 of each other, so the pass sorts by length and compares
+inside that window. That is exact, it is four lines, and it removes most pairs on a corpus whose
+documents vary in length. It buys nothing when every document is the same length: at 4,000
+documents of near-identical length the pass takes about five seconds, and a corpus that size
+with that shape is one document repeated, which the distinct count then says. Minhash would be
+the next step if a real corpus shows the window is not enough; it has not, so it is not here.
+
 ## What this cannot do
 
 It cannot say whether an answer would be good, only whether the note surfaces. It cannot see
