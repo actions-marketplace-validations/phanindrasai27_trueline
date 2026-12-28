@@ -26,7 +26,7 @@ import statistics
 from collections import Counter
 from pathlib import Path
 
-from . import qgen, regress
+from . import qgen, regress, similar
 from .answers import content_terms
 from .bm25 import tokenize
 from .retrieval import Corpus
@@ -125,6 +125,12 @@ def look(folder: str, state: Path = regress.STATE, exclude=(), limit: int = 0,
     ranked = buckets["found"] + buckets["tie"] + buckets["vocabulary"] + buckets["ranking"]
     find = findability(corpus, docs, k)
     duplicates = len(docs) - len({hashlib.sha1(d["text"].strip().encode()).hexdigest() for d in docs})
+    # How many distinct documents this corpus actually holds. A note repeated thirty times is
+    # one document for retrieval, and the count is what separates "dedupe the copies" from
+    # "there is nothing distinct here to retrieve".
+    groups = similar.clusters(docs)
+    distinct = len(groups)
+    largest = [len(g) for g in groups[:3]]
     recall = scored["recall@k"]
     decidable = buckets["found"] + buckets["ranking"]
     chance = round(k / len(docs), 3)
@@ -133,6 +139,8 @@ def look(folder: str, state: Path = regress.STATE, exclude=(), limit: int = 0,
 
     if ranked < 5 or len(docs) < 5:
         verdict = "empty"
+    elif len(docs) >= 20 and distinct <= max(3, 0.25 * len(docs)):
+        verdict = "consolidate"
     elif shares["tie"] >= 0.5:
         verdict = "ties"
     elif shares["vocabulary"] >= 0.4:
@@ -157,23 +165,67 @@ def look(folder: str, state: Path = regress.STATE, exclude=(), limit: int = 0,
         "shares": {c: round(v, 3) for c, v in shares.items()},
         "decidable": decidable, "ceiling": round(decidable / ranked, 3) if ranked else None,
         "duplicates": duplicates,
+        "distinct": distinct,
+        "distinct_share": round(distinct / len(docs), 3),
+        "cluster_threshold": similar.THRESHOLD,
+        "largest_clusters": largest,
         "questions_per_document": round(len(questions) / len(docs), 2),
         "median_words": int(statistics.median([len(d["text"].split()) for d in docs])),
-        "verdict": verdict, "advice": _advice(verdict, len(docs), ranked, buckets, find, recall, chance),
+        "verdict": verdict,
+        "advice": _advice(verdict, len(docs), ranked, buckets, find, recall, chance,
+                          distinct, largest),
         "sample_note": _sample_note(ranked, len(docs)), "examples": examples,
         "k": k, "digest": snap["digest"],
     }
 
 
+def _verdict(shares: dict, findable: float | None, recall: float, distinct: int,
+             documents: int, ranked: int) -> str:
+    """One label for the state of this corpus. Order matters: the first that fits wins.
+
+    Consolidate comes before ties because a corpus that is one note written many times is not
+    a tie problem, and the two want different work: consolidate, not dedupe.
+    """
+    if ranked < 5 or documents < 5:
+        return "empty"
+    if documents >= 20 and distinct <= max(3, 0.25 * documents):
+        return "consolidate"
+    if shares["tie"] >= 0.5:
+        return "ties"
+    if shares["vocabulary"] >= 0.4:
+        return "vocabulary"
+    if findable is not None and findable < 0.6:
+        return "unfindable"
+    if shares["ranking"] >= 0.4:
+        return "ranking"
+    if recall >= 0.8:
+        return "healthy"
+    return "mixed"
+
+
 def _advice(verdict: str, docs: int, ranked: int, buckets: Counter, find: dict,
-            recall: float, chance: float) -> list[str]:
+            recall: float, chance: float, distinct: int = 0,
+            largest: list[int] | None = None) -> list[str]:
     """What to do, per cause. One cause, one fix: that is the whole point of the partition."""
     out: list[str] = []
     if verdict == "empty":
         return [f"{docs} documents and {ranked} scored questions is not enough to measure "
                 f"anything. Add the notes or documents you search, and run this again: a "
                 f"corpus with one distinct question per document is where a gate starts."]
-    if verdict == "ties":
+    if verdict == "consolidate":
+        out.append(
+            f"{docs} documents, and {distinct} distinct ones: the largest groups are "
+            f"{', '.join(str(n) for n in (largest or [])[:3])} documents that say the same "
+            f"thing. That is why the score is low, and deleting exact copies will not move it: "
+            f"the notes that remain still say the same thing.")
+        out.append(
+            "Consolidate: keep one note per group and merge in whatever the others add, or "
+            "accept that this corpus has very little to retrieve and will not be gated "
+            "usefully. `trueline duplicates --folder PATH` lists the groups.")
+        out.append(
+            "A gate is not what this corpus needs yet. Write the notes down as distinct notes "
+            "first, then run this again.")
+    elif verdict == "ties":
         out.append(
             f"{buckets['tie']} of the {ranked} questions that were scored are in a tie: more "
             f"notes contain every word than there are places in the top {K}. That is your "
@@ -225,7 +277,7 @@ def _advice(verdict: str, docs: int, ranked: int, buckets: Counter, find: dict,
     # the ratchet: a gate on a weak corpus is not worthless, and saying so is what stops the
     # reader believing they have to fix everything before they can protect anything
     passing = buckets["found"]
-    if passing and verdict not in ("healthy", "empty"):
+    if passing and verdict not in ("healthy", "empty", "consolidate"):
         out.append(
             f"Gate it anyway, as a ratchet: {passing} questions pass today, and a baseline now "
             f"catches a change that breaks one of them while you do the fixing. It cannot catch "

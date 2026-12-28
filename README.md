@@ -123,7 +123,8 @@ trueline check  vault/notes
        0  ranking     the note has the words and no tie is in the way, and it still ranks below the cut: this one is the retriever
 
   a ranking can decide 4 of the 99 questions (0.04). The other 95 measure your notes, not your retriever.
-  40 document(s) are exact duplicates of another document.
+  distinct    8 of 290 documents say something the others do not (grouped at 0.80 word overlap)
+  40 of them are exact copies of another document.
 ```
 
 Two numbers do the work. **Findability** asks whether the index can find a note from the note's
@@ -138,7 +139,11 @@ because the causes want opposite work:
 | ranking | the note has the words, no tie is in the way, and it still ranks below the cut | chunk long notes, or pass your own retriever |
 
 Only the last one is about the retriever, which is why "fix retrieval first" was the wrong
-sentence for this corpus. `check` ends with what to do about the cause it found, and with one
+sentence for this corpus. And the last line of the numbers is the one that decides the advice:
+290 notes holding 8 distinct documents is not a corpus to dedupe, it is a corpus to consolidate,
+because deleting the copies leaves the same eight things written 250 times. `trueline duplicates
+--folder notes` prints the groups, exact copies first and then near-duplicates with paths, so
+the work is mechanical. It lists; it never deletes. `check` ends with what to do about the cause it found, and with one
 thing the old message missed: a baseline recorded on a weak corpus is still worth having as a
 ratchet. It catches a change that breaks one of the few questions that pass, while you do the
 fixing.
@@ -236,6 +241,7 @@ The corpus generator behind that example is in the repo (`tools/make_wide.py`): 
 
 ```console
 $ trueline check --folder notes         # before any baseline: is a low score retrieval or notes
+$ trueline duplicates --folder notes    # which documents are the same document
 $ trueline init --folder notes          # build the question set, store a baseline
 $ trueline gate --folder notes          # compare, name the cause, exit 1 on a regression
 $ trueline run --folder notes           # every arm this machine can run, one verdict
