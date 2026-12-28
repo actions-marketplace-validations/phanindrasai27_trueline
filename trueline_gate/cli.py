@@ -3,6 +3,7 @@
     trueline init --folder PATH      build the questions, seal a split, store a baseline
     trueline run  --folder PATH      the arms, the verdict, the prescription
     trueline gate --folder PATH      compare with the baseline, exit 1 on regression
+    trueline check --folder PATH     before any baseline: is a low score retrieval or notes
     trueline explain ID              which mechanism made one question fail
 """
 from __future__ import annotations
@@ -15,7 +16,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, config, dense, regress, retrievers
+from . import __version__, config, dense, regress, retrievers, triage
 
 # Exit codes are a contract the action and any wrapper depends on:
 #   0  passed
@@ -78,6 +79,12 @@ def cmd_init(a) -> int:
             continue
         print(f"  arm {arm}  recall@{b['k']} {_pct(s['recall@k'])}   {s['passed']}/{s['n']} pass")
     print(f"  baseline stored in {a.state}/baseline.json, digest {b['digest']}")
+    scored_c = res["scored"].get("C", {})
+    if scored_c.get("n") and (scored_c.get("recall@k") or 0) < 0.6:
+        print(f"\n  this baseline scores {scored_c['recall@k']:.2f} on its own questions, so a gate "
+              f"built on it can only catch a fall from a pass. `trueline check --folder "
+              f"{a.folder}` says in about a minute whether that is your retrieval or your notes, "
+              f"and which of the two to fix first.")
     print("\n  next: commit the baseline, then run `trueline gate` in CI")
     return 0
 
@@ -200,7 +207,9 @@ def cmd_gate(a) -> int:
                 print(f"  paired  arm {arm}  no question changed state")
     if g.get("headroom", 1.0) < 0.5:
         print(f"  warning: the baseline itself scores {g['headroom']:.2f} recall@{a.k}, so most questions "
-              f"already fail and the gate can only catch a fall from a pass. Fix retrieval first.")
+              f"already fail and the gate can only catch a fall from a pass. Whether that is your "
+              f"retrieval or your notes is what `trueline check --folder {a.folder}` answers, and "
+              f"it needs no baseline to run.")
     if g.get("sampled"):
         print(f"  sampled {len(g['dev'])} of the dev questions for time, deterministically")
     for w in g.get("warnings") or []:
@@ -330,6 +339,63 @@ def cmd_answers(a) -> int:
             part = sum(1 for v in judged if v.startswith("partial"))
             print(f"  judged: {yes} yes, {part} partial, {len(judged) - yes - part} no")
         print("  note: this verb is not part of gate; the gate itself never needs a model.")
+    return 0
+
+
+def cmd_check(a) -> int:
+    """Measure a folder before any baseline exists: the first ten minutes, not the gate."""
+    _need_folder(a)
+    r = triage.look(a.folder, state=Path(a.state), exclude=a.exclude, limit=a.questions)
+    if a.json:
+        print(json.dumps({k: v for k, v in r.items() if k != "examples"}, indent=2))
+        return 0
+    b = r["buckets"]
+    find = r["findable"]
+    print(f"trueline check  {r['folder']}")
+    print(f"  {r['documents']} documents, {r['questions']} questions built from them "
+          f"({r['questions_per_document']} per document, median {r['median_words']} words)")
+    print()
+    print("  your index, on your own notes")
+    print(f"    findable    {find['found']}/{find['total']} notes come back in the top {r['k']} for their "
+          f"own title and first words ({find['share']:.2f})")
+    print(f"    recall@{r['k']}    {r['recall']:.2f}   {b.get('found', 0)} of {r['scored']} questions "
+          f"answered from the note they were built from")
+    print(f"                five random notes would score {r['chance']:.2f}")
+    misses = r["scored"] - b.get("found", 0)
+    if r["scored"] and not misses:
+        print()
+        print(f"  nothing misses: all {r['scored']} scored questions come back from the note they "
+              f"were built from.")
+    elif r["scored"]:
+        print()
+        print(f"  why the other {misses} miss")
+        for cause, meaning in (("tie", "more notes contain every word than fit in the top "
+                                       f"{r['k']}, so the top {r['k']} is a coin flip among them"),
+                               ("vocabulary", "the note does not hold the question's words, so no "
+                                              "word-matching ranking can find it"),
+                               ("ranking", "the note has the words and no tie is in the way, and it "
+                                           "still ranks below the cut: this one is the retriever")):
+            n = b.get(cause, 0)
+            print(f"    {n:>4}  {cause:<11} {meaning}")
+            ex = r["examples"].get(cause)
+            if ex:
+                print(f"          e.g. {ex['question'][:64]}")
+                print(f"               {ex['detail']}")
+        print()
+        print(f"  a ranking can decide {r['decidable']} of the {r['scored']} questions "
+              f"({r['ceiling']:.2f}). The other {r['scored'] - r['decidable']} measure your notes, "
+              f"not your retriever.")
+        if r["duplicates"]:
+            print(f"  {r['duplicates']} document(s) are exact duplicates of another document.")
+        if r["counting"] or r["absent"]:
+            print(f"  ({r['counting']} counting question(s) are answered by arithmetic and "
+                  f"{r['absent']} have no note in the corpus; neither is a ranking result.)")
+    print()
+    print(f"  {r['sample_note']}")
+    print()
+    print("  what to do")
+    for line in r["advice"]:
+        print(f"    - {line}")
     return 0
 
 
@@ -484,6 +550,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true")
     _also_after_the_verb(p)
     p.set_defaults(fn=cmd_answers)
+
+    p = sub.add_parser("check", help="measure a folder before you gate it: is a low score "
+                                     "your retrieval or your notes?")
+    p.add_argument("--exclude", action="append", default=None, metavar="PATTERN",
+                   help="skip relative paths matching a case-sensitive glob (repeatable)")
+    p.add_argument("--folder", default=None)
+    p.add_argument("--questions", type=int, default=None,
+                   help="how many questions to build; 0 scales it with the corpus")
+    p.add_argument("--json", action="store_true")
+    _also_after_the_verb(p)
+    p.set_defaults(fn=cmd_check)
 
     p = sub.add_parser("explain", help="which mechanism made one question fail")
     p.add_argument("question_id")

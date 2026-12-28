@@ -104,6 +104,9 @@ def prepare(work: Path) -> None:
     shutil.copytree(ROOT / "examples" / "team-notes", work / "notes")
     subprocess.run([sys.executable, "demo/make_demo.py"], cwd=ROOT, check=True,
                    stdout=subprocess.DEVNULL)
+    # the corpus behind the check example in the README, so its command runs as written
+    subprocess.run([sys.executable, "-m", "tools.make_vault", "--out", str(work / "vault" / "notes")],
+                   cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
     (work / "demo").mkdir(parents=True, exist_ok=True)
     shutil.copytree(ROOT / "demo" / "corpus-v1", work / "demo" / "corpus-v1")
     shutil.copytree(ROOT / "demo" / "corpus-v2", work / "demo" / "corpus-v2")

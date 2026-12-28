@@ -12,6 +12,8 @@ make demo-gate      # from a clone: the first gate passes, the second must fail
 
 It needs Python 3.10 and nothing else. That command builds two small corpora, gates both, and prints the reason the second one failed.
 
+If search is bad **today**, a gate is not what you need first, and `trueline check --folder notes` is: it measures the folder you have, before any baseline, and says whether a low score is your retrieval or your notes. That is [the next section but one](#the-first-ten-minutes-measure-before-you-gate).
+
 ## What it solves, and what it needs from you
 
 One failure, and only one: a change to your documents or your index that makes retrieval
@@ -98,6 +100,55 @@ trueline explain  q-lexical-010
     new  2026-12-22  Log retention notes
     new  2026-12-23  Log retention notes
 ```
+
+## The first ten minutes: measure before you gate
+
+`init` records whatever your retrieval scores, and `gate` can then only tell you it can catch a
+fall from a pass. That message arrives after you have built the gate, and its advice can be
+wrong. On a notes export that had been imported twice (250 dated standups that share eight tag
+words, ten of them copied four times each, `python -m tools.make_vault`):
+
+```console
+$ python -m tools.make_vault --out vault/notes      # the corpus above, reproduced
+$ trueline check --folder vault/notes
+trueline check  vault/notes
+  290 documents, 148 questions built from them (0.51 per document, median 21 words)
+
+  your index, on your own notes
+    findable    290/290 notes come back in the top 5 for their own title and first words (1.00)
+    recall@5    0.04   4 of 99 questions answered from the note they were built from
+                five random notes would score 0.02
+
+  why the other 95 miss
+      95  tie         more notes contain every word than fit in the top 5, so the top 5 is a coin flip among them
+       0  vocabulary  the note does not hold the question's words, so no word-matching ranking can find it
+       0  ranking     the note has the words and no tie is in the way, and it still ranks below the cut: this one is the retriever
+
+  a ranking can decide 4 of the 99 questions (0.04). The other 95 measure your notes, not your retriever.
+  40 document(s) are exact duplicates of another document.
+```
+
+Two numbers do the work. **Findability** asks whether the index can find a note from the note's
+own title and first words, with no questions and no labels: 1.00 here, so the index is fine.
+**Recall** is what a gate would record: 0.04. And every miss is sorted into exactly one cause,
+because the causes want opposite work:
+
+| cause | what it means | what fixes it |
+|---|---|---|
+| tie | more notes contain every content word of the question than there are places in the top k | dedupe, strip the boilerplate |
+| vocabulary | the note a question was built from holds under half of that question's words | a dense arm, or write the notes in the words you search with |
+| ranking | the note has the words, no tie is in the way, and it still ranks below the cut | chunk long notes, or pass your own retriever |
+
+Only the last one is about the retriever, which is why "fix retrieval first" was the wrong
+sentence for this corpus. `check` ends with what to do about the cause it found, and with one
+thing the old message missed: a baseline recorded on a weak corpus is still worth having as a
+ratchet. It catches a change that breaks one of the few questions that pass, while you do the
+fixing.
+
+It also says what a small question set can and cannot tell you, with your own arithmetic: below
+forty scored questions one question is worth more than 2.5% of the score, which can show that
+search is broadly broken and cannot show that a small change regressed. The reasoning, the
+thresholds and what this cannot do are in [docs/first-look.md](docs/first-look.md).
 
 ## Put it in your CI in three steps
 
@@ -186,6 +237,7 @@ The corpus generator behind that example is in the repo (`tools/make_wide.py`): 
 ## Commands
 
 ```console
+$ trueline check --folder notes         # before any baseline: is a low score retrieval or notes
 $ trueline init --folder notes          # build the question set, store a baseline
 $ trueline gate --folder notes          # compare, name the cause, exit 1 on a regression
 $ trueline run --folder notes           # every arm this machine can run, one verdict
