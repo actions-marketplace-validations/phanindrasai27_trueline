@@ -411,15 +411,17 @@ record, computes nothing about your corpus, and runs no retrieval at all.
 $ trueline --state .trueline-demo cost --runner github-actions/linux-2-core
 trueline cost  .trueline-demo/baseline.json  (baseline record)
   run      trueline --state .trueline-demo init --folder demo/corpus-v1 --force
-           61 documents, corpus digest 61b4aec97a42, 46 dev questions, k=5, arm C, bm25, recorded 2026-12-28T13:15
+           61 documents, corpus digest 61b4aec97a42, 46 dev questions, k=5, arm C, bm25, recorded 2026-12-28T13:26
            Linux-7.3.4-x86_64-with-glibc2.35, python 3.10.12, 1 cpus
 
   cost
     tokens                   0  counted      the record names 0 metered model calls
     dollars            $0.0060  counted      1 billed minute(s) at $0.006/minute, row github-actions/linux-2-core, price read 2026-12-28
-    scoring              3.3 ms  counted      median 0.032 ms per question
-    wall               203.0 ms  counted      the whole command
+    scoring              3.3 ms  counted      median 0.033 ms per question
+    wall               229.3 ms  counted      the whole command
     review                   -  not measured no run record can know the minutes a person spent reading the verdict. Pass --review-minutes N to record them, or --estimate-review-minutes N --estimate-because "..." to mark an estimate as one
+
+  attention  not measured, and it is the cost that scales: at this size the billed minute cannot separate two runs, and the minutes a person spends when it fails can. --review-minutes N records them.
 
   quality
     recall@5              0.93  counted      25 of 27 scored questions pass; the record's own baseline: arms.C, over the 27 of 46 dev questions that are ranked; the rest are counting questions, answered by arithmetic
@@ -428,7 +430,7 @@ trueline cost  .trueline-demo/baseline.json  (baseline record)
     questions passing per dollar            4166.6667 questions/USD    counted       (not informative)
                                            the metered cost of this run is $0.006000, under a cent: a per-dollar ratio here is arithmetic on a denominator smaller than the smallest bill, not a result
     dollars per question                       0.0002 USD/question     counted     
-    questions passing per second of scoring  7478.3129 questions/s      counted     
+    questions passing per second of scoring  7509.7627 questions/s      counted     
     seconds of scoring per question            0.0001 s/question       counted     
     questions passing per review minute             -                  not measured
                                            no run record can know the minutes a person spent reading the verdict. Pass --review-minutes N to record them, or --estimate-review-minutes N --estimate-because "..." to mark an estimate as one
@@ -443,35 +445,52 @@ trueline cost  .trueline-demo/baseline.json  (baseline record)
   falsifier  re-run the command in run.command on this corpus with this baseline, price the same seconds with the same row, and read the same grader: if the recall, the seconds or the price differ, this record is wrong
 ```
 
+**The cost axis cannot separate two runs at this size, and that is the finding.** One billed
+runner minute is 60 seconds. The gate on the demo corpus is 18.9 ms, and the baseline run is
+203 ms, so both bill the same minute and a per-dollar comparison comes out 4,166 against
+3,166 questions per dollar, both printed with `informative: false`. Two runs that differ by a
+factor of ten in work are identical in dollars until one of them fills a minute. On the
+machine in `docs/benchmarks.md` a 50,000-document gate takes 34.5 s of that minute, so a gate
+starts to cross the billing boundary somewhere around 85,000 documents, which is the one
+figure on this page that is extrapolated rather than measured. Below that, a per-dollar ratio
+is a measurement of GitHub's rounding, not of your tool.
+
+**The cost that scales is a person's attention.** The minute someone spends reading a failing
+verdict is the axis that actually separates two configurations, so `review_minutes` is the
+first ratio rather than the third of five. It is counted only when a person records it with
+`--review-minutes`, estimated when they pass an estimate and a reason, and absent otherwise,
+and absent is not zero.
+
 Four quantities, and each one says how it is known. Tokens, dollars and latency are
-**counted**: the record names the metered calls it made, the billed minutes come from a price
-row with the day it was read, and the seconds are this machine's. Review minutes are **not
-measured** unless a person records them with `--review-minutes`, because no run can know how
-long someone spent reading a verdict. A quantity nobody captured is printed as not measured
-rather than as a zero, and it is named in `not_measured` instead of being dropped.
+**counted**: the token count comes from a counter at the one place a model call can happen,
+the billed minutes from a price row with the day it was read, and the seconds from this
+machine's clock. Review minutes are **not measured** unless a person records them. A quantity
+nobody captured is printed as not measured rather than as a zero, and named in `not_measured`
+instead of being dropped.
 
 The quality is read from the grader the record already ran, never recomputed, so the record
 cannot disagree with the gate that produced it. A ratio is counted only when every input
-under it is counted, and a per-dollar ratio whose denominator is under a cent is printed with
-`informative: false` and the reason: a four-figure number of questions per dollar is
-arithmetic on a bill nobody can pay, not a result. On a keyless gate the cost that actually scales is the minute
-a person spends when it fails, which is why that number has a field of its own.
+under it is counted. A gate run with `--sample` says `sampled: true` and the record repeats
+it beside the quality, because a sampled run priced as if it scored everything is wrong in
+the flattering direction.
 
 Two records over the same questions answer the rung's real question:
 `trueline cost --record a.json --against b.json` prints the cost delta, the quality delta and
-the questions that flipped.
-
-The comparison names the questions that changed state, by id, in both directions, and runs
-the gate's own paired test over them, so "11 times slower for three more questions" comes
-with the three questions attached. Two records that did not measure the same question set
-are refused: different questions are different measurements.
+the questions that flipped. The comparison names the questions that changed state, by id, in
+both directions, and runs the gate's own paired test over them. That test's null is a coin
+per flip under a corpus change; comparing two retrievers over one corpus is a related claim,
+not the same one, and the page says so rather than borrowing the authority. Two records that
+did not measure the same question set are refused.
 
 Prices come from outside the repository and go stale, so `trueline_gate/prices.json` carries
 a row per thing a run can consume, each with the page it was read from, the day it was read,
 and the observation that would make it wrong. A row older than 90 days turns dollars into an
-estimate and names itself. A runner the table does not hold is not priced at all, because a
-guessed price is the same sin as a guessed effect size. `--prices PATH` reads a table of your
-own. The full argument, including what this cannot see, is [docs/cost.md](docs/cost.md).
+estimate and names itself, and a record is priced against its own date rather than against
+today, because a record is a claim about a run and a run has a date. That rule is a
+mitigation, not a check: **a price that changed yesterday is still printed as counted today**,
+because nothing in this repository fetches the pricing page. A runner the table does not hold
+is not priced at all. `--prices PATH` reads a table of your own. The full argument, including
+what this cannot see, is [docs/cost.md](docs/cost.md).
 
 ## Gate your own retriever
 

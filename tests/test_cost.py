@@ -11,14 +11,18 @@ baseline in `fixtures/baseline/` and the demo corpus's own runs.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 from trueline_gate import cost
 
@@ -408,6 +412,128 @@ class TheRecordNamesTheRunTest(unittest.TestCase):
         self.assertIn(rec["run"]["record"], text)
         self.assertIn("falsifier", text)
         self.assertIn(rec["quality"]["unit"], text)
+
+
+class CounterTest(unittest.TestCase):
+    """The metered-call count is read from where the call happens, not asserted as a constant.
+
+    The first version of this field printed `0` from the code. A test asserted that, so it
+    passed whatever the code did: add a model call to the gate path and every record would
+    still say zero. These tests fail if the field goes back to a constant.
+    """
+
+    def test_a_call_to_a_remote_endpoint_is_counted_and_metered(self) -> None:
+        from trueline_gate import llm
+        llm.usage.reset()
+        body = json.dumps({"choices": [{"message": {"content": "yes"}}],
+                           "usage": {"prompt_tokens": 11, "completion_tokens": 2}}).encode()
+
+        class Fake:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return body
+
+        old = llm.BASE_URL
+        llm.BASE_URL = "https://api.example.test/v1"
+        self.addCleanup(setattr, llm, "BASE_URL", old)
+        with unittest.mock.patch("urllib.request.urlopen", return_value=Fake()):
+            self.assertEqual(llm.chat([{"role": "user", "content": "x"}]), "yes")
+        self.assertEqual(llm.usage.calls, 1)
+        self.assertEqual(llm.usage.metered_calls, 1)
+        self.assertEqual(llm.usage.tokens_in, 11)
+        self.assertEqual(llm.usage.tokens_out, 2)
+
+    def test_a_call_to_a_local_endpoint_is_counted_and_not_metered(self) -> None:
+        from trueline_gate import llm
+        llm.usage.reset()
+        body = json.dumps({"choices": [{"message": {"content": "yes"}}]}).encode()
+
+        class Fake:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return body
+
+        old = llm.BASE_URL
+        llm.BASE_URL = "http://127.0.0.1:8080/v1"
+        self.addCleanup(setattr, llm, "BASE_URL", old)
+        with unittest.mock.patch("urllib.request.urlopen", return_value=Fake()):
+            llm.chat([{"role": "user", "content": "x"}])
+        self.assertEqual(llm.usage.calls, 1)
+        self.assertEqual(llm.usage.metered_calls, 0)
+
+    def test_a_gate_record_reads_the_counter(self) -> None:
+        """Set the counter to 3 and the record has to say 3, not the constant."""
+        from trueline_gate import cli, llm
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        demo = ROOT / "demo" / "corpus-v1"
+        if not demo.exists():
+            subprocess.run([sys.executable, str(ROOT / "demo" / "make_demo.py")], cwd=ROOT,
+                           capture_output=True, timeout=300)
+        state = tmp / "s"
+        r = run(TRUELINE + ["--state", str(state), "init", "--folder", str(demo), "--json"], ROOT)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        stub = mock.Mock(metered_calls=3, calls=3)
+        stub.reset = lambda: None
+        buf = io.StringIO()
+        with mock.patch.object(llm, "usage", stub), contextlib.redirect_stdout(buf):
+            cli.main(["gate", "--state", str(state), "--folder", str(demo), "--json"])
+        self.assertEqual(json.loads(buf.getvalue())["metered_calls"], 3)
+
+
+class SampledGateTest(unittest.TestCase):
+    """A sampled gate priced as if it scored everything is wrong in the flattering direction."""
+
+    def test_a_sampled_gate_says_so_in_the_record(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        demo = ROOT / "demo" / "corpus-v1"
+        if not demo.exists():
+            subprocess.run([sys.executable, str(ROOT / "demo" / "make_demo.py")], cwd=ROOT,
+                           capture_output=True, timeout=300)
+        state = tmp / "s"
+        r = run(TRUELINE + ["--state", str(state), "init", "--folder", str(demo), "--json"], ROOT)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = run(TRUELINE + ["--state", str(state), "gate", "--folder", str(demo),
+                            "--sample", "20", "--json"], ROOT)
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        rec = json.loads(r.stdout)
+        self.assertTrue(rec["sampled"])
+        path = tmp / "gate.json"
+        path.write_text(r.stdout)
+        out = cost.costed(path, prices=cost.load_prices())
+        self.assertTrue(out["quality"]["sampled"])
+        self.assertIn("sampled:", cost.render(out))
+
+    def test_an_unsampled_gate_does_not(self) -> None:
+        rec = json.loads((ROOT / "fixtures" / "baseline" / "baseline.json").read_text())
+        self.assertFalse(cost._quality({"deltas": {}, "dev_questions": 1}, "gate", "C")["sampled"])
+
+
+class PricedOnTest(unittest.TestCase):
+    """A record is a claim about a run, and a run has a date."""
+
+    def test_the_pricing_date_defaults_to_the_records_own_date(self) -> None:
+        rec = load_fixture()          # created 2026-12-18
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        json.dump(rec, tmp)
+        tmp.close()
+        self.addCleanup(Path(tmp.name).unlink)
+        out = cost.costed(tmp.name, prices=cost.load_prices(), runner="github-actions/linux-2-core",
+                          billed_minutes=1)
+        self.assertEqual(out["run"]["priced_on"], "2026-12-18")
+        self.assertEqual(out["run"]["priced_on_source"], "the record's own date")
+        self.assertEqual(out["quantities"]["dollars"]["provenance"], cost.COUNTED)
+
+    def test_an_old_run_priced_today_downgrades_a_row_that_is_now_stale(self) -> None:
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        json.dump(load_fixture(), tmp)
+        tmp.close()
+        self.addCleanup(Path(tmp.name).unlink)
+        out = cost.costed(tmp.name, prices=cost.load_prices(), runner="github-actions/linux-2-core",
+                          billed_minutes=1, priced_on=date(2027, 6, 1))
+        self.assertEqual(out["run"]["priced_on_source"], "supplied on the command line")
+        self.assertEqual(out["quantities"]["dollars"]["provenance"], cost.ESTIMATED)
 
 
 if __name__ == "__main__":
