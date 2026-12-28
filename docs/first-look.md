@@ -162,6 +162,34 @@ documents of near-identical length the pass takes about five seconds, and a corp
 with that shape is one document repeated, which the distinct count then says. Minhash would be
 the next step if a real corpus shows the window is not enough; it has not, so it is not here.
 
+## Where consolidation ends
+
+"Consolidate" was a step presented as a destination. Merging that corpus's eight groups gives
+eight notes, and `check` on the result says: 8 documents, 13 questions, 7 scored, recall 0.71,
+and a corpus that is thin. All true, and a reader who was told only "consolidate" then meets a
+thin-corpus warning having been given two accurate sentences and an afternoon.
+
+So the advice now carries the end of the path: consolidation leaves 8 notes, a gate needs about
+40 scored questions before it can fail on a real change, this corpus yields 0.34 scored
+questions per note, so roughly 118 notes is where a gate starts to mean something, and the
+number to watch is the scored-question count the command already prints. `tests/test_duplicates.py`
+tests that sequence rather than the sentence: consolidate the export, check it, and the output
+has to say what the corpus is at the end of the path, not what to do at the start.
+
+## The residue, and why a line diff is the wrong tool
+
+`duplicates` lists groups, which makes finding the work mechanical and leaves the merging to the
+reader. The obvious fix is a line diff inside a group, and it is wrong, measurably: in a group
+of 40 notes, only two lines are shared and thirty of the forty look like they add a line,
+because every line carries its own date and index number. A diff would send someone to read
+thirty contributions that are all the number 118.
+
+What works is the residue after removing the words the whole group uses. Seventeen words appear
+in 90% or more of that group's notes, and each note's residue is then exactly one token, its
+index number, so the honest sentence is "this group is one note and 40 numbers, keep one" and
+nobody reads anything. `duplicates --residue` prints that per group, over the body of each note
+rather than its title, because a different name for the same note is not a different note.
+
 ## What this cannot do
 
 It cannot say whether an answer would be good, only whether the note surfaces. It cannot see

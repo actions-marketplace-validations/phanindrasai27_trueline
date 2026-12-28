@@ -19,6 +19,9 @@ from pathlib import Path
 from .bm25 import tokenize
 
 THRESHOLD = 0.8
+# the share of a group's notes a word has to appear in to count as part of the group's own
+# vocabulary rather than as something one note contributes
+RESIDUE_SHARE = 0.9
 
 
 def word_set(doc: dict) -> set[str]:
@@ -37,14 +40,36 @@ def exact_groups(docs: list[dict]) -> list[list[str]]:
                   key=lambda g: -len(g))
 
 
-def report(folder: str, state=None, exclude=(), threshold: float = THRESHOLD) -> dict:
+def residue(docs_by_id: dict[str, dict], group: list[str],
+            share: float = RESIDUE_SHARE) -> dict:
+    """What each note in a group adds, once the group's own vocabulary is taken out.
+
+    A line diff is the obvious answer and it is wrong on real duplicates: every note's line
+    carries its own date or index number, so a diff reports thirty contributions that are all
+    the number 118. Taking out the words the whole group uses leaves only what a note actually
+    brings, and often that is nothing but its number, which is worth saying out loud.
+    """
+    # the body, not the title: a different name for the same note is not a different note,
+    # and every date-named note would otherwise look like it contributes something
+    sets = {i: set(tokenize(docs_by_id[i]["text"])) for i in group}
+    union: set[str] = set().union(*sets.values()) if sets else set()
+    common = {w for w in union
+              if sum(1 for s in sets.values() if w in s) >= share * len(sets)}
+    per_note = {i: sorted(sets[i] - common) for i in sets}
+    numbers_only = sum(1 for r in per_note.values() if r and all(t.isdigit() for t in r))
+    return {"common": sorted(common), "per_note": per_note, "numbers_only": numbers_only,
+            "share": share}
+
+
+def report(folder: str, state=None, exclude=(), threshold: float = THRESHOLD,
+           with_residue: bool = False) -> dict:
     """Everything the `duplicates` verb prints: exact groups, then near-duplicate groups."""
     from . import regress
     snap = regress.snapshot(folder, Path(state) if state else regress.STATE, exclude=exclude)
     docs = snap["docs"]
     path_of = {d["id"]: d["path"] for d in docs}
     near = clusters(docs, threshold)
-    return {
+    out = {
         "folder": snap["folder"], "documents": len(docs),
         "distinct": len(near), "threshold": threshold,
         "distinct_texts": len({hashlib.sha1(d["text"].strip().encode()).hexdigest() for d in docs}),
@@ -53,6 +78,15 @@ def report(folder: str, state=None, exclude=(), threshold: float = THRESHOLD) ->
         "near_largest": [len(g) for g in near[:3]],
         "digest": snap["digest"],
     }
+    if with_residue:
+        by_id = {d["id"]: d for d in docs}
+        out["residues"] = [
+            {"group": [path_of[i] for i in group],
+             **{k: v for k, v in residue(by_id, group).items() if k != "per_note"},
+             "adds": {path_of[i]: words for i, words in residue(by_id, group)["per_note"].items()}}
+            for group in near if len(group) > 1
+        ]
+    return out
 
 
 def clusters(docs: list[dict], threshold: float = THRESHOLD) -> list[list[str]]:

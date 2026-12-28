@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.6.2, 28 December 2026
+
+### Where consolidation ends
+
+`check` said consolidate and stopped there. Merging that corpus's eight groups gives eight notes,
+13 questions, 7 scored and a thin-corpus warning: two true sentences and an afternoon. The advice
+now carries the end of the path with its arithmetic, consolidation leaves N notes, a gate needs
+about 40 scored questions, this corpus yields 0.34 scored questions per note so roughly 118 notes
+is where a gate starts to mean something, and the number to watch is the count the command
+already prints. `tests/test_duplicates.py` tests the sequence: consolidate the export, check it,
+and the output has to say what the corpus is at the end rather than what to do at the start.
+
+### `duplicates --residue`
+
+What each note in a group contributes once the words the whole group uses are taken out. A line
+diff is the obvious answer and it is wrong: in a group of 40 notes only two lines are shared and
+thirty of the forty look like they add a line, because every line carries its own date and index
+number. Over words, seventeen are shared by 90% of the group and every note's residue is one
+token, its number, so the group is one note and forty numbers and the merge needs no reading. The
+residue is computed over each note's body rather than its title. Default output is unchanged: a
+list of paths.
+
 ## Unreleased
 
 ### The README shows the whole output, not an abridged one
@@ -136,6 +158,28 @@ what CI does instead. A missing folder says where the config file goes.
 
 What it solves, what it needs and what it prints when it fails now come before any
 explanation of how it works, and the three-step adoption path comes before the theory.
+
+## 0.6.2, 28 December 2026
+
+### Where consolidation ends
+
+`check` said consolidate and stopped there. Merging that corpus's eight groups gives eight notes,
+13 questions, 7 scored and a thin-corpus warning: two true sentences and an afternoon. The advice
+now carries the end of the path with its arithmetic, consolidation leaves N notes, a gate needs
+about 40 scored questions, this corpus yields 0.34 scored questions per note so roughly 118 notes
+is where a gate starts to mean something, and the number to watch is the count the command
+already prints. `tests/test_duplicates.py` tests the sequence: consolidate the export, check it,
+and the output has to say what the corpus is at the end rather than what to do at the start.
+
+### `duplicates --residue`
+
+What each note in a group contributes once the words the whole group uses are taken out. A line
+diff is the obvious answer and it is wrong: in a group of 40 notes only two lines are shared and
+thirty of the forty look like they add a line, because every line carries its own date and index
+number. Over words, seventeen are shared by 90% of the group and every note's residue is one
+token, its number, so the group is one note and forty numbers and the merge needs no reading. The
+residue is computed over each note's body rather than its title. Default output is unchanged: a
+list of paths.
 
 ## Unreleased
 

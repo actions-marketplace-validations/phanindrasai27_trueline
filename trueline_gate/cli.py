@@ -405,7 +405,8 @@ def cmd_check(a) -> int:
 def cmd_duplicates(a) -> int:
     """Which documents are the same document, or near enough that retrieval cannot tell."""
     _need_folder(a)
-    r = similar.report(a.folder, state=Path(a.state), exclude=a.exclude, threshold=a.threshold)
+    r = similar.report(a.folder, state=Path(a.state), exclude=a.exclude, threshold=a.threshold,
+                       with_residue=a.residue)
     if a.json:
         print(json.dumps(r, indent=2))
         return 0
@@ -427,12 +428,29 @@ def cmd_duplicates(a) -> int:
             print(f"    and {len(r['exact']) - a.show} more groups (--json for all of them)")
     if r["near"]:
         print(f"\n  near-duplicates, largest first: {len(r['near'])} groups")
-        for group in r["near"][:a.show]:
-            print(f"    {len(group):>3} files say the same thing: keep one, or merge what differs")
-            for path in group[:3]:
-                print(f"          {path}")
-            if len(group) > 3:
-                print(f"          and {len(group) - 3} more")
+        for n, group in enumerate(r["near"][:a.show]):
+            res = (r.get("residues") or [None] * len(r["near"]))[n] if a.residue else None
+            if res:
+                print(f"    {len(group):>3} files say the same thing, sharing "
+                      f"{len(res['common'])} words")
+                for path in group[:a.show_paths]:
+                    adds = res["adds"].get(path) or []
+                    shown = ", ".join(adds[:6]) + ("..." if len(adds) > 6 else "")
+                    print(f"          {path:<44} adds {shown if adds else 'nothing'}")
+                if len(group) > a.show_paths:
+                    print(f"          and {len(group) - a.show_paths} more (--json for all)")
+                if res["numbers_only"] == len(group):
+                    print(f"          every one of the {len(group)} notes adds only a number: "
+                          f"this group is one note and {len(group)} numbers, keep one")
+                elif res["numbers_only"]:
+                    print(f"          {res['numbers_only']} of the {len(group)} notes add only a "
+                          f"number; the rest add words, and those are what to merge")
+            else:
+                print(f"    {len(group):>3} files say the same thing: keep one, or merge what differs")
+                for path in group[:3]:
+                    print(f"          {path}")
+                if len(group) > 3:
+                    print(f"          and {len(group) - 3} more")
         if len(r["near"]) > a.show:
             print(f"    and {len(r['near']) - a.show} more groups (--json for all of them)")
     print("\n  Nothing was changed: this lists, it does not delete.")
@@ -599,6 +617,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--threshold", type=float, default=similar.THRESHOLD,
                    help="word overlap at which two documents count as the same document")
     p.add_argument("--show", type=int, default=5, help="how many groups to print")
+    p.add_argument("--show-paths", type=int, default=3,
+                   help="how many notes to print per group when --residue is on")
+    p.add_argument("--residue", action="store_true",
+                   help="with each group, show what each note adds once the group's shared "
+                        "words are taken out: the merge list, without reading the notes")
     p.add_argument("--json", action="store_true")
     _also_after_the_verb(p)
     p.set_defaults(fn=cmd_duplicates)
