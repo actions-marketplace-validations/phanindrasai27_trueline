@@ -4,6 +4,8 @@ You change a chunker, re-import a folder, or add a week of meeting notes, and se
 
 **Trueline answers "did my last change make retrieval worse", not "how good is my retrieval".** It records a baseline of the questions your corpus can answer, re-runs the same questions on every change, and exits 1 with the cause and the fix when one stops working. No key, no model, no network.
 
+trueline is one of eight repositories that come at the same question from different sides. If you are not certain this is the one you need, [Where to start](https://github.com/phanindrasai27/evidence) sets out what each one answers and what it cannot see.
+
 ```bash
 make demo-gate      # from a clone: the first gate passes, the second must fail
 ```
