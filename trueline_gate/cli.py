@@ -326,10 +326,18 @@ def cmd_answers(a) -> int:
             ]).strip().lower())
 
     if a.json:
+        # The counts alone force anything built on this verb to import an internal function and
+        # rebuild the loop to get one verdict per question. The rows are the run; the counts are
+        # a summary of them, and both belong in the object.
+        per_item = [{"id": q["id"], "family": q.get("family"), "question": q["question"],
+                     "answer": r.get("text", ""), "cited": list(r.get("cited") or []),
+                     "refused": bool(r.get("refused")), "score": r.get("score"),
+                     "gold": list(q.get("sources") or [])}
+                    for q, r in rows]
         print(json.dumps({"unmatched_excludes": snap["summary"].get("unmatched_excludes", []),
                           "questions": len(rows), "refused": refused,
                           "cited_the_gold_note": cited_gold, "answer_in_the_text": answer_in_text,
-                          "judged": judged}, indent=2))
+                          "judged": judged, "rows": per_item}, indent=2))
     else:
         print(f"trueline answers  {snap['folder']}")
         print(f"  {len(rows)} dev questions, arm C, k={a.k}")

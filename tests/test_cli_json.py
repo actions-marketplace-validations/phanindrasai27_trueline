@@ -66,6 +66,21 @@ class EveryVerbSpeaksJson(unittest.TestCase):
         self.assertEqual(payload["dev_questions"], init["dev"])
         self.assertLessEqual(len(payload["regressed"]), payload["dev_questions"])
 
+    def test_answers_prints_one_row_per_question(self):
+        # Six aggregate counts and no rows is an interface that forces a consumer to import the
+        # module and rebuild the loop to grade a single answer. The run is the rows.
+        run_cli("init", "--folder", str(self.notes), state=self.state)
+        result = run_cli("answers", "--folder", str(self.notes), "--json", state=self.state)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(len(payload["rows"]), payload["questions"])
+        row = payload["rows"][0]
+        for field in ("id", "question", "answer", "cited", "refused", "gold"):
+            self.assertIn(field, row)
+        self.assertEqual(sum(1 for r in payload["rows"] if r["refused"]), payload["refused"])
+        self.assertEqual(sum(1 for r in payload["rows"] if set(r["gold"]) & set(r["cited"])),
+                         payload["cited_the_gold_note"])
+
     def test_explain_prints_one_object_with_the_cause_and_the_fix(self):
         run_cli("init", "--folder", str(self.notes), state=self.state)
         first = (self.state / "questions.jsonl").read_text(encoding="utf-8").splitlines()[0]
