@@ -180,6 +180,11 @@ repeats it beside the quality and beside every ratio that rests on it.
 - **Anything the record did not capture.** An older record has no wall time and no
   metered-call count; both are `not_measured` and the record says which version records
   them.
+- **A price read after the run.** A row whose `checked_on` is later than the record's own date
+  prices dollars as an estimate for that run, whatever the row's age: nobody could have known
+  that price when the run happened. The fixture baseline in this repository runs on 2026-12-18
+  and the price rows were read on 2026-12-28, so its dollars are an estimate for that reason
+  and say so.
 - **Prices after the day they were checked.** A row older than 90 days turns dollars into an
   estimate and names the row. That is a mitigation, not a check: a price that changed
   yesterday is still printed as counted today, because nothing here fetches the pricing page.
@@ -189,7 +194,10 @@ repeats it beside the quality and beside every ratio that rests on it.
 
 ## The price table
 
-A record is priced against its own date, not against today: a record is a claim about a run
+A row read after the run is an estimate for that run, which is the mirror of the staleness
+rule and the case a reader will not notice: ten days is small, and a dollar figure that could
+not have been known at the time is still a dollar figure a reader will trust. A record is
+priced against its own date, not against today: a record is a claim about a run
 and a run has a date. `--priced-on` overrides that when the question you are asking is "is
 this price current now", which is a different question and now has a different flag value
 rather than sharing one default.

@@ -158,7 +158,8 @@ class QuantityTest(unittest.TestCase):
         self.assertIn("--billed-minutes", dollars["why"])
 
     def test_a_billed_minute_is_rounded_up_and_priced_from_the_row(self) -> None:
-        rec = self.price(self.record(wall_ms=400.0), runner="github-actions/linux-2-core")
+        rec = self.price(self.record(wall_ms=400.0, created="2027-01-05T09:00:00"),
+                         runner="github-actions/linux-2-core")
         dollars = rec["quantities"]["dollars"]
         self.assertEqual(dollars["billed_minutes"], 1)
         self.assertEqual(dollars["value"], 0.006)
@@ -173,8 +174,8 @@ class QuantityTest(unittest.TestCase):
         self.assertIn("no price row", dollars["why"])
 
     def test_a_stale_price_row_turns_dollars_into_an_estimate(self) -> None:
-        rec = self.price(self.record(wall_ms=400.0), runner="github-actions/linux-2-core",
-                         priced_on=date(2027, 6, 1))
+        rec = self.price(self.record(wall_ms=400.0, created="2027-01-05T09:00:00"),
+                         runner="github-actions/linux-2-core", priced_on=date(2027, 6, 1))
         dollars = rec["quantities"]["dollars"]
         self.assertEqual(dollars["provenance"], cost.ESTIMATED)
         self.assertTrue(dollars["stale"])
@@ -523,7 +524,6 @@ class PricedOnTest(unittest.TestCase):
                           billed_minutes=1)
         self.assertEqual(out["run"]["priced_on"], "2026-12-18")
         self.assertEqual(out["run"]["priced_on_source"], "the record's own date")
-        self.assertEqual(out["quantities"]["dollars"]["provenance"], cost.COUNTED)
 
     def test_an_old_run_priced_today_downgrades_a_row_that_is_now_stale(self) -> None:
         tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
@@ -534,6 +534,34 @@ class PricedOnTest(unittest.TestCase):
                           billed_minutes=1, priced_on=date(2027, 6, 1))
         self.assertEqual(out["run"]["priced_on_source"], "supplied on the command line")
         self.assertEqual(out["quantities"]["dollars"]["provenance"], cost.ESTIMATED)
+
+    def test_a_row_read_after_the_run_is_an_estimate_for_that_run(self) -> None:
+        """The fixture ran on 2026-12-18 and the price rows were read on 2026-12-28."""
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        json.dump(load_fixture(), tmp)
+        tmp.close()
+        self.addCleanup(Path(tmp.name).unlink)
+        out = cost.costed(tmp.name, prices=cost.load_prices(), runner="github-actions/linux-2-core",
+                          billed_minutes=1)
+        dollars = out["quantities"]["dollars"]
+        self.assertEqual(dollars["provenance"], cost.ESTIMATED)
+        self.assertFalse(dollars["stale"])
+        self.assertIn("after the run on 2026-12-18", dollars["why"])
+        self.assertEqual(out["estimated_inputs"], ["dollars"])
+
+    def test_a_row_read_before_the_run_stays_counted(self) -> None:
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        rec = load_fixture()
+        rec["created"] = "2027-01-05T09:00:00"
+        json.dump(rec, tmp)
+        tmp.close()
+        self.addCleanup(Path(tmp.name).unlink)
+        out = cost.costed(tmp.name, prices=cost.load_prices(), runner="github-actions/linux-2-core",
+                          billed_minutes=1)
+        dollars = out["quantities"]["dollars"]
+        self.assertEqual(dollars["provenance"], cost.COUNTED)
+        self.assertFalse(dollars["stale"])
+        self.assertFalse(out["estimated"])
 
 
 if __name__ == "__main__":

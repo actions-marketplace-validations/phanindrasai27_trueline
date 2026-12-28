@@ -28,7 +28,8 @@ The rules, each with a test in tests/test_cost.py:
     C3  Dollars need a price row. A runner or model the table does not hold is not priced,
         because a guessed price is the same sin as a guessed effect size.
     C4  A price row older than STALE_AFTER days turns dollars into an estimate and names the
-        row that went stale.
+        row that went stale, and so does a row read after the run it prices: nobody could have
+        known that price when the run happened, whatever the row's age.
     C5  Quality is read from the grader the record already ran, never recomputed here and
         never replaced by a score of this module's invention. A quality over zero questions
         is unproven, and no ratio is emitted from it.
@@ -248,7 +249,7 @@ def _tokens(rec: dict, arm: str) -> dict:
 
 
 def _dollars(prices: dict, runner: str, latency: dict, billed_minutes: int | None,
-             priced_on: date, stale_after: int) -> dict:
+             priced_on: date, stale_after: int, run_date: date | None = None) -> dict:
     """A counted quantity times a dated price row. C3 and C4."""
     row = row_for(prices, runner)
     if row is None:
@@ -270,7 +271,11 @@ def _dollars(prices: dict, runner: str, latency: dict, billed_minutes: int | Non
     value = round(billed_minutes * float(row["usd"]), 8)
     checked = date.fromisoformat(str(row["checked_on"]))
     age = (priced_on - checked).days
-    stale = age > stale_after
+    # The mirror of staleness, and the one a reader will not notice: a row read after the run
+    # could not have priced it. The number is still printed, and it is an estimate for that
+    # run whatever the row's age, because nobody could have known that price at the time.
+    postdates = run_date is not None and checked > run_date
+    stale = (not postdates) and age > stale_after
     if float(row["usd"]) == 0:
         basis = (f"row {row['sku']}: no metered service is called for this run, price read "
                  f"{row['checked_on']} ({row.get('applies_to', '')})")
@@ -278,11 +283,15 @@ def _dollars(prices: dict, runner: str, latency: dict, billed_minutes: int | Non
         basis = (f"{billed_minutes} billed minute(s) at ${float(row['usd']):.3f}/minute, "
                  f"row {row['sku']}, price read {row['checked_on']}")
     out = {"value": value, "unit": "USD",
-           "provenance": ESTIMATED if stale else COUNTED,
+           "provenance": ESTIMATED if (stale or postdates) else COUNTED,
            "price_row": row["sku"], "price_checked_on": str(row["checked_on"]),
            "price_source": row["source"], "billed_minutes": billed_minutes,
            "usd_per_minute": float(row["usd"]), "stale": stale, "basis": basis}
-    if stale:
+    if postdates:
+        out["why"] = (f"the price row was read on {checked}, after the run on {run_date}: nobody "
+                      f"could have known that price when the run happened, so the dollars are an "
+                      f"estimate for this run")
+    elif stale:
         out["why"] = (f"the price row was read {age} days before this record was priced "
                       f"(limit {stale_after}): the dollars are an estimate until the row is "
                       f"checked again")
@@ -444,7 +453,8 @@ def costed(path: str | Path, *, prices: dict, arm: str = "C", runner: str = "loc
                           "quality here: a rate over nothing is unproven, not zero")
     latency = _latency(rec, kind)
     tokens = _tokens(rec, arm)
-    dollars = _dollars(prices, runner, latency, billed_minutes, priced_on, stale_after)
+    dollars = _dollars(prices, runner, latency, billed_minutes, priced_on, stale_after,
+                       run_date=record_date(rec))
     review = _review(review_minutes, estimate_review_minutes, estimate_because)
     per_unit, missing = _per_unit(quality, dollars, latency, review)
     said = {m.get("why") for m in missing}
