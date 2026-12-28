@@ -302,9 +302,14 @@ def _dollars(prices: dict, runner: str, latency: dict, billed_minutes: int | Non
 def _review(minutes: float | None, estimate: float | None, because: str | None) -> dict:
     """The one cost a run cannot know. C2."""
     if minutes is not None:
-        return {"value": float(minutes), "unit": "minutes", "provenance": COUNTED,
-                "basis": "supplied on the command line: the minutes a person recorded reading "
-                         "this run's verdict"}
+        # Not counted, and not traced to the command either. Review minutes are a fact about what
+        # a person typed, not a fact about how long anything took, and nobody can check a
+        # person's clock. A record that marked them counted would have a reader believe the
+        # number was measured; estimated with this reason says exactly what happened.
+        return {"value": float(minutes), "unit": "minutes", "provenance": ESTIMATED,
+                "basis": ("reported by the operator at invocation, not measured: --review-minutes "
+                          "records that the operator said this many minutes, and no artifact "
+                          "witnessed the clock")}
     if estimate is not None:
         if not because:
             raise SystemExit("--estimate-review-minutes needs --estimate-because: an estimate "
@@ -629,12 +634,7 @@ def basis_record(rec: dict, source: dict | None = None) -> dict:
         "value": review.get("value"), "unit": "minutes", "sku": None,
         "provenance": review.get("provenance") or NOT_MEASURED,
     }
-    if review.get("provenance") == COUNTED:
-        # A person's minutes are not a provider's invoice, so this is about the run: the record
-        # carries the number whoever watched the clock supplied, and the trace points at it.
-        quantities["review_minutes"].update({"about": "run",
-                                             "in_record": "quantities.review_minutes.value"})
-    elif review.get("provenance") in (ESTIMATED, NOT_MEASURED):
+    if review.get("provenance") in (ESTIMATED, NOT_MEASURED):
         quantities["review_minutes"]["why"] = review.get("basis") or review.get("why")
 
     dollars_out = {"value": dollars.get("value"), "provenance": dollars.get("provenance")}
