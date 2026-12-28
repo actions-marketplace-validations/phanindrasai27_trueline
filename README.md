@@ -458,10 +458,8 @@ arithmetic on a bill nobody can pay, not a result. On a keyless gate the cost th
 a person spends when it fails, which is why that number has a field of its own.
 
 Two records over the same questions answer the rung's real question:
-
-```bash
-trueline cost --record a.json --against b.json     # cost delta, quality delta, and the flips
-```
+`trueline cost --record a.json --against b.json` prints the cost delta, the quality delta and
+the questions that flipped.
 
 The comparison names the questions that changed state, by id, in both directions, and runs
 the gate's own paired test over them, so "11 times slower for three more questions" comes
