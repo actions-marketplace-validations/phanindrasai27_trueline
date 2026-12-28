@@ -663,6 +663,19 @@ class BasisSchemaTest(unittest.TestCase):
         self.assertEqual(rec["ratios"]["per_dollar"]["provenance"], "not_measured")
         self.assert_holds(rec)
 
+    def test_a_runner_the_table_does_not_hold_is_not_measured_and_still_holds(self) -> None:
+        rec = self.emit(FIXTURE, runner="some-cloud/gpu-8", billed_minutes=1)
+        self.assertEqual(rec["quantities"]["dollars"]["provenance"], "not_measured")
+        self.assertIn("no price row", rec["quantities"]["dollars"]["why"])
+        self.assertEqual(rec["ratios"]["per_dollar"]["provenance"], "not_measured")
+        self.assert_holds(rec)
+
+    def test_the_quality_is_a_count_with_its_denominator(self) -> None:
+        rec = self.emit(FIXTURE, runner="github-actions/linux-2-core", billed_minutes=1)
+        self.assertEqual(rec["quality"]["value"], 7)
+        self.assertEqual(rec["quality"]["of"], 7)
+        self.assertIn("7 questions", rec["ratios"]["per_dollar"]["comparable_only_with"])
+
     def test_the_old_schema_is_still_emitted_on_request(self) -> None:
         r = run(TRUELINE + ["cost", "--record", str(FIXTURE), "--json", "--format", "trueline"], ROOT)
         self.assertEqual(r.returncode, 0, r.stderr)

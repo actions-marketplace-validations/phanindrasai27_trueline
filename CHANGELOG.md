@@ -24,6 +24,14 @@ list of paths.
 
 ## Unreleased
 
+### A count with its denominator, and the caveat beside the ratio
+
+`quality.value` stays the count of questions passing and gains `of`, the denominator, on the same
+object: a rate hides n, and a reader cannot tell 25 of 27 from 250 of 270. The consequence is
+printed with the ratio rather than left to be found, in `per_dollar.comparable_only_with`: a count
+over a cost only compares runs that scored the same number of questions, and two runs of different
+sizes produce two numbers that look comparable and are not.
+
 ### The cost record is emitted in basis's schema
 
 `basis` is the family's format standard, so the emitter conforms: `trueline cost` now writes
