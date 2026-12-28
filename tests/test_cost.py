@@ -207,13 +207,17 @@ class ReviewMinutesTest(unittest.TestCase):
         self.assertNotIn("questions passing per review minute",
                          [e["name"] for e in rec["per_unit"]])
 
-    def test_recorded_minutes_are_counted(self) -> None:
+    def test_reported_minutes_are_estimated_and_say_so(self) -> None:
+        """A person typing a number is not a measurement of anything, and nobody checks a clock."""
         rec = cost.costed(self.path, prices=self.prices, priced_on=date(2026, 12, 28),
                           review_minutes=12)
-        self.assertEqual(rec["quantities"]["review_minutes"]["provenance"], cost.COUNTED)
+        review = rec["quantities"]["review_minutes"]
+        self.assertEqual(review["provenance"], cost.ESTIMATED)
+        self.assertIn("reported by the operator at invocation, not measured", review["basis"])
         self.assertIn("questions passing per review minute",
                       [e["name"] for e in rec["per_unit"]])
-        self.assertFalse(rec["estimated"])
+        self.assertTrue(rec["estimated"])
+        self.assertEqual(rec["estimated_inputs"], ["review_minutes"])
 
     def test_an_estimate_is_marked_estimated_and_carries_its_reason(self) -> None:
         rec = cost.costed(self.path, prices=self.prices, priced_on=date(2026, 12, 28),
@@ -648,6 +652,7 @@ class BasisSchemaTest(unittest.TestCase):
         # 7 questions passing over one billed minute at $0.006, the fixture's own numbers
         self.assertEqual(rec["ratios"]["per_dollar"]["value"], 1166.6667)
         self.assertEqual(rec["ratios"]["per_review_minute"]["value"], 0.5833)
+        self.assertEqual(rec["ratios"]["per_review_minute"]["provenance"], "estimated")
         self.assert_holds(rec)
 
     def test_an_estimated_review_minute_carries_its_reason_and_its_state(self) -> None:
@@ -669,6 +674,24 @@ class BasisSchemaTest(unittest.TestCase):
         self.assertIn("no price row", rec["quantities"]["dollars"]["why"])
         self.assertEqual(rec["ratios"]["per_dollar"]["provenance"], "not_measured")
         self.assert_holds(rec)
+
+    def test_the_record_says_which_ratios_are_counted_in_one_line(self) -> None:
+        rec = self.emit(FIXTURE, runner="github-actions/linux-2-core", billed_minutes=1,
+                        review_minutes=9)
+        # this fixture ran before the price rows were read, so both sides are estimates
+        self.assertEqual(rec["ratios_counted"], [])
+        self.assertEqual(rec["ratios_estimated"], ["per_dollar", "per_review_minute"])
+        # and on a run the rows could have priced, only the review axis is an estimate
+        dated = load_fixture()
+        dated["created"] = "2027-01-05T09:00:00"
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        json.dump(dated, tmp)
+        tmp.close()
+        self.addCleanup(Path(tmp.name).unlink)
+        rec = self.emit(tmp.name, runner="github-actions/linux-2-core", billed_minutes=1,
+                        review_minutes=9)
+        self.assertEqual(rec["ratios_counted"], ["per_dollar"])
+        self.assertEqual(rec["ratios_estimated"], ["per_review_minute"])
 
     def test_the_quality_is_a_count_with_its_denominator(self) -> None:
         rec = self.emit(FIXTURE, runner="github-actions/linux-2-core", billed_minutes=1)

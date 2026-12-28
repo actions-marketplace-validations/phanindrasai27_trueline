@@ -455,11 +455,16 @@ starts to cross the billing boundary somewhere around 85,000 documents, which is
 figure on this page that is extrapolated rather than measured. Below that, a per-dollar ratio
 is a measurement of GitHub's rounding, not of your tool.
 
+The honest headline of this rung is a strange sentence: **its leading number is an estimate, and
+the counted numbers it carries are the ones that turned out not to discriminate.** The record
+says which is which in `ratios_counted`, `ratios_estimated` and `ratios_not_measured`, near the
+top, so a reader deciding whether to trust the page sees it in one glance.
+
 **The cost that scales is a person's attention.** The minute someone spends reading a failing
 verdict is the axis that actually separates two configurations, so `review_minutes` is the
-first ratio rather than the third of five. It is counted only when a person records it with
-`--review-minutes`, estimated when they pass an estimate and a reason, and absent otherwise,
-and absent is not zero.
+first ratio rather than the third of five. It is always **estimated**, never counted: `--review-minutes 12` records that the operator
+said twelve, not that twelve was measured, and nobody can check a person's clock. Without it the
+figure is absent, and absent is not zero.
 
 Four quantities, and each one says how it is known. Tokens, dollars and latency are
 **counted**: the token count comes from a counter at the one place a model call can happen,

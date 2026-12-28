@@ -91,10 +91,31 @@ the axis that separates two configurations is the time a person spends on the re
 `review_minutes` is the first ratio this record prints, not the third of five, and its
 provenance gets the same treatment as the tokens:
 
-- counted only when a person records it with `--review-minutes`, because they were there;
-- estimated when they pass `--estimate-review-minutes` and a reason, and the reason is kept
-  beside the number;
+- estimated, always, with the reason kept beside it. `--review-minutes 12` records that the
+  operator said twelve, not that twelve was measured: review minutes are a fact about what a
+  person typed, not a fact about how long anything took, and nobody can check a person's clock.
+  `--estimate-review-minutes` with `--estimate-because` does the same with the operator's own
+  reason;
 - absent otherwise, with the reason printed and the ratio left out rather than set to zero.
+
+A count that describes the run may trace to the record, and a count that describes the world must
+trace outside it. Review minutes are neither, which is why they are not marked counted: a reader
+who saw a counted twelve would believe the twelve was measured, and nothing measured it. The
+vocabulary has a word for exactly this case and it is `estimated`.
+
+So the ratio that leads is the one axis where a human is the instrument, and that is exactly why
+it leads: the axis that cannot be automated is the one that decides, and the rung's job is to make
+that visible rather than bury it under a dollar figure that measures GitHub's rounding. The
+record says which of its ratios are counted and which are not in three keys near the top,
+`ratios_counted`, `ratios_estimated` and `ratios_not_measured`, so a reader deciding whether to
+trust the page sees it in one glance.
+
+Which makes this rung's honest headline a strange sentence: **its leading number is an estimate,
+and the counted numbers it carries are the ones that turned out not to discriminate.** The dollars
+axis is counted when a price row could have priced the run and the table holds the runner, and it
+is estimated or not measured otherwise; the review axis is always a person's report and therefore
+always estimated, because a person's time is a fact about what somebody typed rather than about how
+long anything took.
 
 That last case is the common one, and it is deliberate. A rung whose honest centre is a
 number only a human can supply is more useful than one that multiplies a count by a price and

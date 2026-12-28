@@ -24,6 +24,23 @@ list of paths.
 
 ## Unreleased
 
+### Review minutes are estimated, not counted
+
+`--review-minutes 12` records that the operator said twelve, not that twelve was measured. Review
+minutes are a fact about what a person typed, not a fact about how long anything took, and nobody
+can check a person's clock, so the quantity is `estimated` with that reason rather than `counted`
+traced to the command. It also stops the evidence moving with the claim: a counted review minute
+pointed at `quantities.review_minutes.value` inside the same record, so changing the number changed
+its own evidence and the check always agreed. A count that describes the run may trace to the
+record and a count that describes the world must trace outside it; review minutes are neither, and
+the vocabulary has a word for that.
+
+Checked with the guard in `basis/cost.py` at 22fff23, unmapped, on five records: no wall time
+(`not_measured`), a counted runner minute, a row that postdates the run (`estimated`), reported
+review minutes (`estimated`), and a runner the table does not hold (`not_measured`). Five of five
+report zero problems.
+
+
 ### A count with its denominator, and the caveat beside the ratio
 
 `quality.value` stays the count of questions passing and gains `of`, the denominator, on the same
